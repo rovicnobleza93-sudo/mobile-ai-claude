@@ -2625,10 +2625,10 @@ index 0000000..f108528
 +}
 diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeAlarm.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeAlarm.kt
 new file mode 100644
-index 0000000..d6538c7
+index 0000000..c51b743
 --- /dev/null
 +++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeAlarm.kt
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,370 @@
 +package com.google.ai.edge.gallery.wake
 +
 +import android.app.AlarmManager
@@ -2912,7 +2912,12 @@ index 0000000..d6538c7
 +        next = nextMillis(alarm.hour, alarm.minute)
 +        // The clock may have jumped right over the alarm. Then it is due now, not tomorrow.
 +        val justPassed = now - (next - DAY_MILLIS) < MISSED_GRACE_MILLIS
-+        if (justPassed && alarm.nextAtMillis - now < DAY_MILLIS / 2) next = now + 5_000
++        val jumpedOver = alarm.nextAtMillis <= now
++        if (justPassed && alarm.nextAtMillis - now < DAY_MILLIS / 2) {
++          next = now + 5_000
++        } else if (jumpedOver) {
++          notifyMissedAlarm(context, "The phone's clock jumped past it. It is set for tomorrow.")
++        }
 +      } else if (next <= now) {
 +        // Missed while the phone was off: go off now if it was recent.
 +        if (now - next < MISSED_GRACE_MILLIS) next = now + 5_000
@@ -3239,10 +3244,10 @@ index 0000000..6ea0304
 +}
 diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeClock.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeClock.kt
 new file mode 100644
-index 0000000..fc634da
+index 0000000..753b5fc
 --- /dev/null
 +++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeClock.kt
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,214 @@
 +package com.google.ai.edge.gallery.wake
 +
 +import android.app.AlarmManager
@@ -3425,8 +3430,9 @@ index 0000000..fc634da
 +        Log.w(TAG, "Could not read the clock's notification", e)
 +        return emptyList()
 +      }
-+    // The one that opens a full screen is the one ringing, not a notice about a later alarm.
-+    return ringing.filter { it.notification.fullScreenIntent != null }.ifEmpty { ringing }
++    // Only the one that opens a full screen. Others may be notices about a later alarm, and
++    // pressing their button would switch that one off.
++    return ringing.filter { it.notification.fullScreenIntent != null }
 +  }
 +
 +  private fun pressStop(): Boolean {
@@ -3453,7 +3459,7 @@ index 0000000..fc634da
 +
 +    /** Whether the clock app itself shows a ringing alarm, and not just any app making noise. */
 +    fun seesRinging(): Boolean =
-+      current?.ringingAlarms().orEmpty().any { it.notification.fullScreenIntent != null }
++      !current?.ringingAlarms().isNullOrEmpty()
 +  }
 +}
 diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeNotices.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeNotices.kt
@@ -3604,10 +3610,10 @@ index 0000000..226515b
 +}
 diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeService.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeService.kt
 new file mode 100644
-index 0000000..35424f8
+index 0000000..4b373a9
 --- /dev/null
 +++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeService.kt
-@@ -0,0 +1,829 @@
+@@ -0,0 +1,836 @@
 +package com.google.ai.edge.gallery.wake
 +
 +import android.Manifest
@@ -3735,10 +3741,14 @@ index 0000000..35424f8
 +    if (ending) {
 +      // Another alarm came due during the goodbye. Take it on once that is done.
 +      startAgain = true
++      WakeAlarms.armWatchdog(this)
 +    } else if (!started) {
 +      // Only a wake-up that died halfway says anything about whether Gemma is safe to load.
 +      if (!WakeAlarms.wasCutShort(this)) WakeModel.setInUse(this, false)
 +      begin(clockRang = intent?.action == ACTION_CLOCK_RANG)
++    } else {
++      // The watchdog came by. Set the next one, even if the loop has stopped and only rings.
++      keepAlive()
 +    }
 +    return START_STICKY
 +  }
@@ -4285,7 +4295,8 @@ index 0000000..35424f8
 +    state.value = null
 +    scope.launch {
 +      try {
-+        // The user may answer while the clock is still ringing.
++        // The user may answer while the clock is still ringing. Let our own voice fade first.
++        delay(300)
 +        if (WakeClock.isAlarmSounding(this@WakeService)) silenceClock()
 +        val line = farewell?.let { brain?.say(it, FAREWELL_TIMEOUT_MS) }
 +        if (line != null && voiceWorks) speak(line, 0)
@@ -4324,14 +4335,16 @@ index 0000000..35424f8
 +
 +  private fun raiseAlarmVolume() {
 +    if (savedVolume != null) return
-+    // Left behind if the app died during the last wake-up.
-+    soundPrefs().getInt("volume", -1).takeIf { it >= 0 }?.let { savedVolume = it }
 +    val audio = getSystemService(AudioManager::class.java)
 +    val current = audio.getStreamVolume(AudioManager.STREAM_ALARM)
 +    val wanted = (audio.getStreamMaxVolume(AudioManager.STREAM_ALARM) * 0.8f).toInt()
++    // Left behind if the app died during the last wake-up. Only trust it if the volume is still
++    // where this app put it. Otherwise the user has changed it since.
++    val left = soundPrefs().getInt("volume", -1)
++    if (left >= 0 && current == wanted) savedVolume = left
 +    if (current < wanted) {
-+      if (savedVolume == null) savedVolume = current
-+      soundPrefs().edit().putInt("volume", savedVolume ?: current).apply()
++      savedVolume = current
++      soundPrefs().edit().putInt("volume", current).apply()
 +      setAlarmVolume(wanted)
 +    }
 +  }
