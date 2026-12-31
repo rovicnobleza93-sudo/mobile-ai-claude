@@ -28,6 +28,11 @@ Checked against Gallery source 1.0.25 (17 Dec 2026). Recheck after app updates.
 - `send_sms` exists in the code but needs a built-in `send-sms` skill that the app does not ship. Treat it as unavailable.
 - Opening apps, changing settings and tapping the screen are not available to skills. They need a modified app or a separate automation app.
 
+## Our own app
+- `app/` holds our build of Edge Gallery. Read `app/README.md` before changing it.
+- Follow `DESIGN.md` for every screen. Check `RESOURCES.md` for repos and licenses before borrowing code.
+- It adds `set_alarm` and `cancel_alarm`, used by its built-in `set-alarm` skill.
+
 ## Offline loading
 - Text-only skills: load once from the raw.githubusercontent.com folder URL (no GitHub Pages needed). The instructions are saved on the phone.
 - JavaScript skills: use "Import local skill". Loaded by URL, their scripts are fetched from the web and fail offline.

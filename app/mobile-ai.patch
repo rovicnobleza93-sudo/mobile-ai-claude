@@ -1,0 +1,1524 @@
+diff --git a/Android/src/app/build.gradle.kts b/Android/src/app/build.gradle.kts
+index 5b366e2..6617e76 100644
+--- a/Android/src/app/build.gradle.kts
++++ b/Android/src/app/build.gradle.kts
+@@ -33,11 +33,11 @@ android {
+   compileSdk { this.version = release(37) { minorApiLevel = 1 } }
+ 
+   defaultConfig {
+-    applicationId = "com.google.aiedge.gallery"
++    applicationId = "io.github.rovicnobleza93.mobileai"
+     minSdk = 31
+     targetSdk = 37
+-    versionCode = 60
+-    versionName = "1.0.25"
++    versionCode = (System.getenv("MOBILE_AI_VERSION_CODE") ?: "1").toInt()
++    versionName = "1.0.25-mobileai"
+ 
+     // Needed for HuggingFace auth workflows.
+     // Use the scheme of the "Redirect URLs" in HuggingFace app.
+diff --git a/Android/src/app/src/main/AndroidManifest.xml b/Android/src/app/src/main/AndroidManifest.xml
+index d97fd72..ec42846 100644
+--- a/Android/src/app/src/main/AndroidManifest.xml
++++ b/Android/src/app/src/main/AndroidManifest.xml
+@@ -26,6 +26,12 @@
+     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+     <uses-permission android:name="android.permission.CAMERA" />
+     <uses-permission android:name="android.permission.READ_CALENDAR" />
++    <!-- Wake-up alarm -->
++    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
++    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
++    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
++    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
++    <uses-permission android:name="android.permission.VIBRATE" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+     <uses-permission android:name="android.permission.INTERNET" />
+@@ -58,7 +64,7 @@
+         android:dataExtractionRules="@xml/data_extraction_rules"
+         android:fullBackupContent="@xml/backup_rules"
+         android:icon="${appIcon}"
+-        android:label="Edge Gallery"
++        android:label="Mobile AI"
+         android:roundIcon="${appIcon}"
+         android:supportsRtl="true"
+         android:theme="@style/Theme.Gallery"
+@@ -175,6 +181,34 @@
+             </intent-filter>
+         </receiver>
+ 
++        <!-- Wake-up alarm -->
++        <activity
++            android:name="com.google.ai.edge.gallery.wake.WakeActivity"
++            android:exported="false"
++            android:excludeFromRecents="true"
++            android:launchMode="singleInstance"
++            android:showWhenLocked="true"
++            android:turnScreenOn="true"
++            android:taskAffinity="io.github.rovicnobleza93.mobileai.wake"
++            android:theme="@style/Theme.Gallery" />
++        <service
++            android:name="com.google.ai.edge.gallery.wake.WakeService"
++            android:exported="false"
++            android:foregroundServiceType="mediaPlayback" />
++        <receiver
++            android:name="com.google.ai.edge.gallery.wake.WakeReceiver"
++            android:exported="false" />
++        <receiver
++            android:name="com.google.ai.edge.gallery.wake.WakeRestoreReceiver"
++            android:exported="false">
++            <intent-filter>
++                <action android:name="android.intent.action.BOOT_COMPLETED" />
++                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
++                <action android:name="android.intent.action.TIME_SET" />
++                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
++            </intent-filter>
++        </receiver>
++
+         <meta-data
+             android:name="com.google.firebase.messaging.default_notification_channel_id"
+             android:value="gallery_high_priority_push_channel" />
+diff --git a/Android/src/app/src/main/assets/skills/daily-brief/SKILL.md b/Android/src/app/src/main/assets/skills/daily-brief/SKILL.md
+new file mode 100644
+index 0000000..bb2c466
+--- /dev/null
++++ b/Android/src/app/src/main/assets/skills/daily-brief/SKILL.md
+@@ -0,0 +1,19 @@
++---
++name: daily-brief
++description: Give a short brief of the user's day from the phone calendar. Use for "my day", "daily brief" or "what's on today".
++---
++
++# Daily brief
++
++## Instructions
++
++1. Call the `run_intent` tool with `intent` as `get_current_date_and_time` and `parameters` as `{}`.
++2. Call the `run_intent` tool with:
++   - `intent`: read_calendar_events
++   - `parameters`: A JSON string with one field, `date`: today's date in YYYY-MM-DD format. String.
++3. Reply in plain, casual words, 5 lines at most:
++   - What is next, with its time.
++   - The other events left today, in time order.
++   - Any two events that overlap.
++4. If there are no events, say the calendar is clear. Never make up events.
++5. If a tool returns an error, tell the user what the error says.
+diff --git a/Android/src/app/src/main/assets/skills/quick-capture/SKILL.md b/Android/src/app/src/main/assets/skills/quick-capture/SKILL.md
+new file mode 100644
+index 0000000..8866a2b
+--- /dev/null
++++ b/Android/src/app/src/main/assets/skills/quick-capture/SKILL.md
+@@ -0,0 +1,20 @@
++---
++name: quick-capture
++description: Turn a quick note into a phone reminder. Use for "remind me", "don't let me forget" or "ping me".
++---
++
++# Quick capture
++
++## Instructions
++
++1. Take the task and the time from the user's message. If there is no time, ask for one and stop.
++2. Call the `run_intent` tool with `intent` as `schedule_notification` and `parameters` as a JSON string with:
++   - `title`: the task in 5 words or fewer. String.
++   - `message`: the full task. String.
++   - The time, using only ONE of these forms:
++     - In some minutes or hours: `offset_minutes`. Integer. Do not send `hour` or `minute`.
++     - Every day: `hour` (0-23), `minute` (0-59) and `repeat_daily`: true.
++     - Today or a number of days ahead: `hour`, `minute` and `offset_days` (0 is today, 1 is tomorrow).
++     - A named weekday: `hour`, `minute` and `weekday` in lowercase, such as "friday".
++3. If the tool returns an error, fix the parameters and try once more.
++4. Confirm in one line: the task and when it will fire. Say it is set only if the tool succeeded.
+diff --git a/Android/src/app/src/main/assets/skills/set-alarm/SKILL.md b/Android/src/app/src/main/assets/skills/set-alarm/SKILL.md
+new file mode 100644
+index 0000000..1afca63
+--- /dev/null
++++ b/Android/src/app/src/main/assets/skills/set-alarm/SKILL.md
+@@ -0,0 +1,21 @@
++---
++name: set-alarm
++description: Wake the user up by talking to them. Use for "wake me up", "set an alarm", "alarm in 20 minutes" or "cancel my alarm".
++---
++
++# Set alarm
++
++## Instructions
++
++To cancel the alarm, call the `run_intent` tool with `intent` as `cancel_alarm` and `parameters` as `{}`. Then stop.
++
++To set an alarm:
++1. Find the time in the user's message. If there is no time, or it could be AM or PM and the message does not make it clear, ask and stop.
++2. Only the next 24 hours or every day are possible. If the user asks for one later date or only some weekdays, say you can't set that and stop.
++3. Call the `run_intent` tool with `intent` as `set_alarm` and `parameters` as a JSON string with:
++   - For a clock time: `hour` (0-23) and `minute` (0-59). Integers. 6:30 in the morning is 6 and 30. 9 at night is 21 and 0.
++   - For "in some minutes or hours": only `offset_minutes`. Integer. Do not send `hour` or `minute`.
++   - `repeat_daily`: true only if the user asks for every day. Boolean.
++   - `lines`: a list of 3 short things to say to wake the user, the way a family member would. Line 1 is soft and kind. Line 2 is firmer. Line 3 is loud and impatient. Use the reason for waking up if the user gave one. Do not put the time in the lines. Do not use the words "awake", "stop" or "minutes" in the lines.
++4. If the tool returns an error, tell the user the alarm was not set and why.
++5. If it succeeds, reply with the day and time the tool returned, and any warning it gave.
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/intents/IntentHandler.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/intents/IntentHandler.kt
+index 8202d66..f9678d7 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/intents/IntentHandler.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/intents/IntentHandler.kt
+@@ -16,11 +16,13 @@
+ package com.google.ai.edge.gallery.intents
+ 
+ import android.Manifest
++import android.app.NotificationManager
+ import android.content.ContentUris
+ import android.content.Context
+ import android.content.Intent
+ import android.content.pm.PackageManager
+ import android.net.Uri
++import android.os.Build
+ import android.provider.CalendarContract
+ import android.provider.CalendarContract.Events
+ import android.provider.CalendarContract.Instances
+@@ -29,6 +31,8 @@ import androidx.core.content.ContextCompat.checkSelfPermission
+ import androidx.core.net.toUri
+ import com.google.ai.edge.gallery.notifications.NotificationScheduleManagerEntryPoint
+ import com.google.ai.edge.gallery.proto.scheduledNotification
++import com.google.ai.edge.gallery.wake.WakeAlarm
++import com.google.ai.edge.gallery.wake.WakeAlarms
+ import com.squareup.moshi.JsonAdapter
+ import com.squareup.moshi.JsonClass
+ import com.squareup.moshi.JsonDataException
+@@ -53,6 +57,8 @@ import java.util.Calendar
+ import java.util.Date
+ import java.util.Locale
+ import java.util.UUID
++import org.json.JSONException
++import org.json.JSONObject
+ 
+ @JsonClass(generateAdapter = true)
+ data class SendEmailParams(
+@@ -91,7 +97,9 @@ enum class IntentAction(val action: String) {
+   CREATE_CALENDAR_EVENT("create_calendar_event"),
+   READ_CALENDAR_EVENTS("read_calendar_events"),
+   GET_CURRENT_DATE_AND_TIME("get_current_date_and_time"),
+-  SCHEDULE_NOTIFICATION("schedule_notification");
++  SCHEDULE_NOTIFICATION("schedule_notification"),
++  SET_ALARM("set_alarm"),
++  CANCEL_ALARM("cancel_alarm");
+ 
+   companion object {
+     fun from(action: String): IntentAction? = entries.find { it.action == action }
+@@ -724,10 +732,131 @@ object IntentHandler {
+       IntentAction.SCHEDULE_NOTIFICATION -> {
+         scheduleNotification(context, parameters)
+       }
++      IntentAction.SET_ALARM -> {
++        setAlarm(context, parameters, requestPermission)
++      }
++      IntentAction.CANCEL_ALARM -> {
++        if (WakeAlarms.load(context) == null) {
++          IntentActionResult.Success("There was no alarm to cancel.")
++        } else {
++          WakeAlarms.clear(context)
++          IntentActionResult.Success("Alarm cancelled.")
++        }
++      }
+       null -> IntentActionResult.Failure("Unknown intent action: $action")
+     }
+   }
+ 
++  /**
++   * Sets this app's own wake-up alarm, which talks to the user.
++   *
++   * Takes `hour` (0-23) and `minute` (0-59), or `offset_minutes` (1-1439) on its own, plus optional
++   * `repeat_daily` and `lines`, the things to say from gentle to insistent.
++   */
++  private suspend fun setAlarm(
++    context: Context,
++    parameters: String,
++    requestPermission: suspend (String) -> Boolean,
++  ): IntentActionResult {
++    fun notSet(reason: String) = IntentActionResult.Failure("Alarm NOT set: $reason")
++
++    val json =
++      try {
++        JSONObject(parameters)
++      } catch (e: JSONException) {
++        Log.e(TAG, "Failed to parse set_alarm parameters: $parameters", e)
++        return notSet("parameters must be a JSON object.")
++      }
++
++    fun readInt(name: String): Int? =
++      if (json.isNull(name)) null else json.get(name).toString().trim().toIntOrNull() ?: -1
++
++    val daily = json.optBoolean("repeat_daily", false)
++    val offsetMinutes = readInt("offset_minutes")
++    val givenHour = readInt("hour")
++    val givenMinute = readInt("minute")
++    val atMillis: Long =
++      if (offsetMinutes != null) {
++        if (givenHour != null || givenMinute != null) {
++          return notSet("send either offset_minutes, or hour and minute, not both.")
++        }
++        if (offsetMinutes !in 1..1439) {
++          return notSet("offset_minutes must be a whole number from 1 to 1439.")
++        }
++        System.currentTimeMillis() + offsetMinutes * 60_000L
++      } else {
++        if (givenHour == null || givenMinute == null) {
++          return notSet("hour (0-23) and minute (0-59) are both required.")
++        }
++        if (givenHour !in 0..23 || givenMinute !in 0..59) {
++          return notSet("hour must be 0-23 and minute must be 0-59.")
++        }
++        WakeAlarms.nextMillis(givenHour, givenMinute)
++      }
++
++    val lines =
++      json
++        .optJSONArray("lines")
++        ?.let { array -> List(array.length()) { array.optString(it).trim().take(200) } }
++        .orEmpty()
++        .filter { it.isNotEmpty() }
++        .take(5)
++
++    if (!WakeAlarms.canSchedule(context)) {
++      return notSet("Android is not letting this app set alarms. Allow it in the app's settings.")
++    }
++    if (
++      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
++        checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
++          PackageManager.PERMISSION_GRANTED &&
++        !requestPermission(Manifest.permission.POST_NOTIFICATIONS)
++    ) {
++      return notSet("the user must allow notifications, or the alarm screen can't open.")
++    }
++    val notifications = context.getSystemService(NotificationManager::class.java)
++    if (!notifications.areNotificationsEnabled()) {
++      return notSet("notifications are turned off for this app. Turn them on in Android settings.")
++    }
++
++    val warnings = mutableListOf<String>()
++    if (
++      checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
++        PackageManager.PERMISSION_GRANTED && !requestPermission(Manifest.permission.RECORD_AUDIO)
++    ) {
++      warnings.add("The microphone is off, so the user must tap the buttons instead of answering.")
++    }
++    if (
++      Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
++        !notifications.canUseFullScreenIntent()
++    ) {
++      warnings.add("Full-screen notifications are off for this app, so the screen may not open.")
++    }
++
++    val at = WakeAlarms.localTime(atMillis)
++    val replaced = WakeAlarms.load(context) != null
++    try {
++      WakeAlarms.set(
++        context,
++        WakeAlarm(
++          hour = at.hour,
++          minute = at.minute,
++          daily = daily,
++          lines = lines,
++          nextAtMillis = atMillis,
++        ),
++      )
++    } catch (e: Exception) {
++      Log.e(TAG, "Failed to set the alarm", e)
++      return notSet("Android refused it.")
++    }
++    if (replaced) warnings.add("It replaced the alarm that was set before.")
++    val time = at.format(DateTimeFormatter.ofPattern("EEEE h:mm a", Locale.US))
++    val repeat = if (daily) ", then every day" else ""
++    return IntentActionResult.Success(
++      ("Alarm set for $time$repeat. " + warnings.joinToString(" ")).trim()
++    )
++  }
++
+   suspend fun readCalendarEvents(
+     context: Context,
+     parameters: String,
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/notifications/NotificationReceiver.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/notifications/NotificationReceiver.kt
+index 1c38ee2..f7d7c32 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/notifications/NotificationReceiver.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/notifications/NotificationReceiver.kt
+@@ -50,6 +50,8 @@ class NotificationReceiver : BroadcastReceiver() {
+       // Create the intent for when tapping the notification
+       val contentIntent =
+         Intent(Intent.ACTION_VIEW).apply {
++          // Open this app, not the official Edge Gallery, when both are installed.
++          setPackage(context.packageName)
+           if (deeplink.isNotEmpty()) {
+             data = deeplink.toUri()
+           }
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/tools/RunIntentTool.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/tools/RunIntentTool.kt
+index f74a47a..47a0092 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/tools/RunIntentTool.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/tools/RunIntentTool.kt
+@@ -184,7 +184,9 @@ private fun IntentAction.sensitiveDataType(): SensitiveDataType? =
+     IntentAction.SEND_SMS,
+     IntentAction.CREATE_CALENDAR_EVENT,
+     IntentAction.GET_CURRENT_DATE_AND_TIME,
+-    IntentAction.SCHEDULE_NOTIFICATION -> null
++    IntentAction.SCHEDULE_NOTIFICATION,
++    IntentAction.SET_ALARM,
++    IntentAction.CANCEL_ALARM -> null
+   }
+ 
+ /**
+@@ -196,7 +198,9 @@ private fun IntentAction.requiresExecutionConsent(): Boolean =
+     IntentAction.SEND_EMAIL,
+     IntentAction.SEND_SMS,
+     IntentAction.CREATE_CALENDAR_EVENT,
+-    IntentAction.SCHEDULE_NOTIFICATION -> true
++    IntentAction.SCHEDULE_NOTIFICATION,
++    IntentAction.SET_ALARM,
++    IntentAction.CANCEL_ALARM -> true
+     // READ_CALENDAR_EVENTS is already gated by sensitiveDataType(); GET_CURRENT_DATE_AND_TIME only
+     // returns the local clock.
+     IntentAction.READ_CALENDAR_EVENTS,
+@@ -214,6 +218,8 @@ private fun IntentAction.enablingSkillNames(): Set<String> =
+     IntentAction.CREATE_CALENDAR_EVENT -> setOf("create-calendar-event")
+     IntentAction.READ_CALENDAR_EVENTS -> setOf("read-calendar-events")
+     IntentAction.SCHEDULE_NOTIFICATION -> setOf("schedule-notification", "learn-something-new")
++    IntentAction.SET_ALARM,
++    IntentAction.CANCEL_ALARM -> setOf("set-alarm")
+     IntentAction.GET_CURRENT_DATE_AND_TIME ->
+       setOf(
+         "create-calendar-event",
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeActivity.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeActivity.kt
+new file mode 100644
+index 0000000..2354ec1
+--- /dev/null
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeActivity.kt
+@@ -0,0 +1,282 @@
++package com.google.ai.edge.gallery.wake
++
++import android.app.KeyguardManager
++import android.content.Intent
++import android.net.Uri
++import android.os.Bundle
++import android.view.WindowManager
++import androidx.activity.ComponentActivity
++import androidx.activity.compose.setContent
++import androidx.activity.enableEdgeToEdge
++import androidx.compose.animation.animateColorAsState
++import androidx.compose.animation.core.tween
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.safeDrawingPadding
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.Button
++import androidx.compose.material3.ButtonDefaults
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.text.TextStyle
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import com.google.ai.edge.gallery.MainActivity
++import com.google.ai.edge.gallery.ui.theme.appFontFamily
++import java.time.LocalTime
++import java.time.format.DateTimeFormatter
++import java.util.Locale
++import kotlinx.coroutines.delay
++
++// The room light. It starts as dim as a lamp in the next room and ends as a wall of daylight, so
++// the screen itself helps with waking up.
++private val ROOM = listOf(Color(0xFF17110B), Color(0xFF4A2A10), Color(0xFFE08A1E), Color(0xFFFFD23F))
++private val LAMP = Color(0xFFF6DDB5)
++private val INK = Color(0xFF17110B)
++private val CLOCK = DateTimeFormatter.ofPattern("h:mm", Locale.US)
++private val CLOCK_WITH_PERIOD = DateTimeFormatter.ofPattern("EEE h:mm a", Locale.US)
++
++/** The wake-up screen. When nothing is going off, it shows the alarm that is set. */
++class WakeActivity : ComponentActivity() {
++  override fun onCreate(savedInstanceState: Bundle?) {
++    super.onCreate(savedInstanceState)
++    setShowWhenLocked(true)
++    setTurnScreenOn(true)
++    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
++    enableEdgeToEdge()
++    setContent {
++      val state by WakeService.wakeState.collectAsState()
++      val outcome by WakeService.outcome.collectAsState()
++      val going = state
++      val ended = outcome
++      when {
++        going != null ->
++          Ringing(
++            state = going,
++            onAwake = { send(WakeService.ACTION_AWAKE) },
++            onSnooze = { send(WakeService.ACTION_SNOOZE) },
++          )
++        ended is WakeService.WakeOutcome.Awake ->
++          Page(
++            light = 3,
++            headline = "Good. You're up.",
++            primary = "What's my day look like?",
++            onPrimary = ::openMyDay,
++            secondary = "Close",
++            onSecondary = ::leave,
++          )
++        ended is WakeService.WakeOutcome.Snoozed ->
++          Page(
++            light = 0,
++            headline = "${ended.minutes} more minutes. Then I'm back.",
++            primary = "I'm awake now",
++            onPrimary = {
++              WakeAlarms.finish(this)
++              WakeService.outcome.value = WakeService.WakeOutcome.Awake
++            },
++            secondary = "Close",
++            onSecondary = ::leave,
++          )
++        else -> Upcoming()
++      }
++    }
++  }
++
++  @Composable
++  private fun Upcoming() {
++    var alarm by remember { mutableStateOf(WakeAlarms.load(this)) }
++    val set = alarm
++    val at = set?.let { if (it.snoozeAtMillis > 0) it.snoozeAtMillis else it.nextAtMillis }
++    Page(
++      light = 0,
++      headline =
++        if (at == null) "No alarm is set."
++        else
++          "I'll wake you ${WakeAlarms.localTime(at).format(CLOCK_WITH_PERIOD)}" +
++            if (set.daily) ", then every day." else ".",
++      primary = "Close",
++      onPrimary = ::leave,
++      secondary = if (set == null) null else "Turn off this alarm",
++      onSecondary = {
++        WakeAlarms.clear(this)
++        alarm = null
++      },
++    )
++  }
++
++  override fun onStart() {
++    super.onStart()
++    WakeService.screenVisible.value = true
++  }
++
++  override fun onStop() {
++    WakeService.screenVisible.value = false
++    super.onStop()
++  }
++
++  private fun send(action: String) {
++    startService(Intent(this, WakeService::class.java).setAction(action))
++  }
++
++  private fun leave() {
++    WakeService.outcome.value = null
++    finish()
++  }
++
++  private fun openMyDay() {
++    val open = {
++      startActivity(
++        Intent(this, MainActivity::class.java)
++          .setAction(Intent.ACTION_VIEW)
++          .setData(
++            Uri.Builder()
++              .scheme("com.google.ai.edge.gallery")
++              .authority("llm_agent_chat")
++              .appendPath("")
++              .appendQueryParameter("query", "What's my day look like?")
++              .build()
++          )
++          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
++      )
++      leave()
++    }
++    val keyguard = getSystemService(KeyguardManager::class.java)
++    if (!keyguard.isKeyguardLocked) return open()
++    keyguard.requestDismissKeyguard(
++      this,
++      object : KeyguardManager.KeyguardDismissCallback() {
++        override fun onDismissSucceeded() = open()
++      },
++    )
++  }
++}
++
++@Composable
++private fun Ringing(state: WakeState, onAwake: () -> Unit, onSnooze: () -> Unit) {
++  Page(
++    light = state.round.coerceAtMost(3),
++    headline = state.line,
++    note = if (state.listening) "Listening. Say \"I'm awake\" or \"ten more minutes\"." else "",
++    primary = "I'm awake",
++    onPrimary = onAwake,
++    secondary = "10 more minutes",
++    onSecondary = onSnooze,
++  )
++}
++
++@Composable
++private fun Page(
++  light: Int,
++  headline: String,
++  primary: String,
++  onPrimary: () -> Unit,
++  secondary: String?,
++  onSecondary: () -> Unit,
++  note: String = "",
++) {
++  val room by animateColorAsState(ROOM[light], tween(1800), label = "room")
++  val bright = light >= 2
++  val ink = if (bright) INK else LAMP
++  var now by remember { mutableStateOf(LocalTime.now()) }
++  LaunchedEffect(Unit) {
++    while (true) {
++      now = LocalTime.now()
++      delay(1000)
++    }
++  }
++  Column(
++    modifier = Modifier.fillMaxSize().background(room).safeDrawingPadding().padding(24.dp)
++  ) {
++    Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
++      Text(
++        text = now.format(CLOCK),
++        color = ink,
++        style =
++          TextStyle(
++            fontFamily = appFontFamily,
++            fontWeight = FontWeight.Light,
++            fontSize = 104.sp,
++            lineHeight = 104.sp,
++            letterSpacing = (-3).sp,
++            fontFeatureSettings = "tnum",
++          ),
++      )
++      Spacer(Modifier.height(24.dp))
++      Text(
++        text = headline,
++        color = ink,
++        style =
++          TextStyle(
++            fontFamily = appFontFamily,
++            fontWeight = FontWeight.Bold,
++            fontSize = 34.sp,
++            lineHeight = 40.sp,
++          ),
++      )
++      Spacer(Modifier.height(16.dp))
++      Text(
++        text = note,
++        color = ink,
++        style = TextStyle(fontFamily = appFontFamily, fontSize = 18.sp, lineHeight = 26.sp),
++      )
++    }
++    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++      Button(
++        onClick = onPrimary,
++        modifier = Modifier.fillMaxWidth().heightIn(min = 88.dp),
++        shape = RoundedCornerShape(20.dp),
++        colors =
++          ButtonDefaults.buttonColors(
++            containerColor = ink,
++            contentColor = if (bright) ROOM[3] else INK,
++          ),
++      ) {
++        Text(
++          text = primary,
++          style =
++            TextStyle(
++              fontFamily = appFontFamily,
++              fontWeight = FontWeight.ExtraBold,
++              fontSize = 24.sp,
++            ),
++        )
++      }
++      if (secondary != null) {
++        TextButton(
++          onClick = onSecondary,
++          modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
++          colors = ButtonDefaults.textButtonColors(contentColor = ink),
++        ) {
++          Text(
++            text = secondary,
++            style =
++              TextStyle(
++                fontFamily = appFontFamily,
++                fontWeight = FontWeight.Bold,
++                fontSize = 20.sp,
++              ),
++          )
++        }
++      }
++    }
++  }
++}
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeAlarm.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeAlarm.kt
+new file mode 100644
+index 0000000..f60e97e
+--- /dev/null
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeAlarm.kt
+@@ -0,0 +1,211 @@
++package com.google.ai.edge.gallery.wake
++
++import android.app.AlarmManager
++import android.app.PendingIntent
++import android.content.BroadcastReceiver
++import android.content.Context
++import android.content.Intent
++import android.util.Log
++import java.time.Instant
++import java.time.LocalTime
++import java.time.ZoneId
++import java.time.ZonedDateTime
++import org.json.JSONArray
++import org.json.JSONObject
++
++private const val TAG = "WakeAlarm"
++
++/** The one wake-up alarm this app holds. Setting a new one replaces it. */
++data class WakeAlarm(
++  val hour: Int,
++  val minute: Int,
++  val daily: Boolean,
++  /** What to say, from gentle to insistent. Written by the model when the alarm was set. */
++  val lines: List<String>,
++  val nextAtMillis: Long,
++  /** When a snoozed alarm speaks again, or 0. */
++  val snoozeAtMillis: Long = 0,
++  /** True once a one-time alarm has gone off, so only a pending snooze keeps it alive. */
++  val fired: Boolean = false,
++  /** How many times in a row nobody answered. */
++  val unanswered: Int = 0,
++) {
++  fun toJson(): String =
++    JSONObject()
++      .put("hour", hour)
++      .put("minute", minute)
++      .put("daily", daily)
++      .put("lines", JSONArray(lines))
++      .put("next", nextAtMillis)
++      .put("snooze", snoozeAtMillis)
++      .put("fired", fired)
++      .put("unanswered", unanswered)
++      .toString()
++
++  companion object {
++    fun fromJson(text: String): WakeAlarm {
++      val json = JSONObject(text)
++      val lines = json.getJSONArray("lines")
++      return WakeAlarm(
++        hour = json.getInt("hour"),
++        minute = json.getInt("minute"),
++        daily = json.getBoolean("daily"),
++        lines = List(lines.length()) { lines.getString(it) },
++        nextAtMillis = json.getLong("next"),
++        snoozeAtMillis = json.getLong("snooze"),
++        fired = json.getBoolean("fired"),
++        unanswered = json.optInt("unanswered"),
++      )
++    }
++  }
++}
++
++/** Finds the next time the clock shows [hour]:[minute], strictly after [now]. */
++fun nextOccurrence(hour: Int, minute: Int, now: ZonedDateTime): ZonedDateTime {
++  val today = now.toLocalDate().atTime(LocalTime.of(hour, minute)).atZone(now.zone)
++  return if (today.isAfter(now)) today
++  else now.toLocalDate().plusDays(1).atTime(LocalTime.of(hour, minute)).atZone(now.zone)
++}
++
++object WakeAlarms {
++  private const val PREFS = "wake_alarm"
++  private const val KEY = "alarm"
++  private const val MISSED_GRACE_MILLIS = 60 * 60 * 1000L
++
++  fun load(context: Context): WakeAlarm? {
++    val text = prefs(context).getString(KEY, null) ?: return null
++    return try {
++      WakeAlarm.fromJson(text)
++    } catch (e: Exception) {
++      Log.e(TAG, "Stored alarm is unreadable", e)
++      null
++    }
++  }
++
++  fun canSchedule(context: Context): Boolean = manager(context).canScheduleExactAlarms()
++
++  /** Saves [alarm] and hands it to Android. Throws if Android refuses exact alarms. */
++  fun set(context: Context, alarm: WakeAlarm) {
++    // commit(), not apply(): the process can be killed right after an alarm is set.
++    check(prefs(context).edit().putString(KEY, alarm.toJson()).commit()) { "Could not save alarm" }
++    val times =
++      listOf(
++        if (alarm.fired && !alarm.daily) 0L else alarm.nextAtMillis,
++        alarm.snoozeAtMillis,
++      )
++    // A daily alarm that is snoozed has two times pending. Ring at whichever comes first.
++    val at = times.filter { it > 0 }.minOrNull() ?: return clear(context)
++    val show =
++      PendingIntent.getActivity(
++        context,
++        1,
++        Intent(context, WakeActivity::class.java),
++        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
++      )
++    manager(context).setAlarmClock(AlarmManager.AlarmClockInfo(at, show), firePendingIntent(context))
++  }
++
++  fun clear(context: Context) {
++    manager(context).cancel(firePendingIntent(context))
++    prefs(context).edit().remove(KEY).commit()
++  }
++
++  /** Records that the alarm went off and schedules the next daily one. */
++  fun onFired(context: Context, alarm: WakeAlarm) {
++    val updated =
++      alarm.copy(
++        snoozeAtMillis = 0,
++        fired = true,
++        nextAtMillis =
++          if (alarm.daily) nextMillis(alarm.hour, alarm.minute) else alarm.nextAtMillis,
++      )
++    if (alarm.daily) set(context, updated)
++    else prefs(context).edit().putString(KEY, updated.toJson()).commit()
++  }
++
++  fun snooze(context: Context, alarm: WakeAlarm, minutes: Int, unanswered: Int) {
++    set(
++      context,
++      alarm.copy(
++        fired = true,
++        snoozeAtMillis = System.currentTimeMillis() + minutes * 60_000L,
++        unanswered = unanswered,
++      ),
++    )
++  }
++
++  /** Called when the user is awake. Drops a one-time alarm and keeps a daily one. */
++  fun finish(context: Context) {
++    val alarm = load(context) ?: return
++    if (alarm.daily) set(context, alarm.copy(snoozeAtMillis = 0, unanswered = 0)) else clear(context)
++  }
++
++  /** Android forgets alarms on a restart, so put them back. */
++  fun restore(context: Context, clockChanged: Boolean) {
++    val alarm = load(context) ?: return
++    val now = System.currentTimeMillis()
++    var next = alarm.nextAtMillis
++    var snooze = alarm.snoozeAtMillis
++    if (snooze in 1..now) snooze = if (now - snooze < MISSED_GRACE_MILLIS) now + 5_000 else 0
++    val firstStillDue = alarm.daily || !alarm.fired
++    if (firstStillDue) {
++      if (clockChanged) {
++        next = nextMillis(alarm.hour, alarm.minute)
++      } else if (next <= now) {
++        // Missed while the phone was off: go off now if it was recent.
++        val recent = now - next < MISSED_GRACE_MILLIS
++        if (recent) next = now + 5_000
++        else if (alarm.daily) next = nextMillis(alarm.hour, alarm.minute)
++        else if (snooze == 0L) return clear(context)
++      }
++    }
++    set(context, alarm.copy(nextAtMillis = next, snoozeAtMillis = snooze))
++  }
++
++  fun nextMillis(hour: Int, minute: Int): Long =
++    nextOccurrence(hour, minute, ZonedDateTime.now()).toInstant().toEpochMilli()
++
++  fun localTime(millis: Long): ZonedDateTime =
++    Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault())
++
++  private fun firePendingIntent(context: Context): PendingIntent =
++    PendingIntent.getBroadcast(
++      context,
++      0,
++      Intent(context, WakeReceiver::class.java),
++      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
++    )
++
++  private fun manager(context: Context) = context.getSystemService(AlarmManager::class.java)
++
++  private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++}
++
++/** Runs at the alarm time. */
++class WakeReceiver : BroadcastReceiver() {
++  override fun onReceive(context: Context, intent: Intent) {
++    val alarm = WakeAlarms.load(context)
++    // Start the sound before the bookkeeping, so a storage problem can't silence the alarm.
++    context.startForegroundService(Intent(context, WakeService::class.java))
++    if (alarm != null) WakeAlarms.onFired(context, alarm)
++  }
++}
++
++/** Puts the alarm back after a restart, an app update or a clock change. */
++class WakeRestoreReceiver : BroadcastReceiver() {
++  override fun onReceive(context: Context, intent: Intent) {
++    val clockChanged =
++      when (intent.action) {
++        Intent.ACTION_BOOT_COMPLETED,
++        Intent.ACTION_MY_PACKAGE_REPLACED -> false
++        Intent.ACTION_TIME_CHANGED,
++        Intent.ACTION_TIMEZONE_CHANGED -> true
++        else -> return
++      }
++    try {
++      WakeAlarms.restore(context, clockChanged)
++    } catch (e: Exception) {
++      Log.e(TAG, "Failed to restore the alarm", e)
++    }
++  }
++}
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakePhrases.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakePhrases.kt
+new file mode 100644
+index 0000000..9746970
+--- /dev/null
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakePhrases.kt
+@@ -0,0 +1,73 @@
++package com.google.ai.edge.gallery.wake
++
++import java.util.Locale
++
++/** What the user asked for while the alarm was listening. */
++sealed interface WakeCommand {
++  data object Awake : WakeCommand
++
++  data class Snooze(val minutes: Int) : WakeCommand
++}
++
++/**
++ * Turns recognized speech into a [WakeCommand]. Plain rules, not the language model, so it answers
++ * at once. Anything unclear returns null and the alarm carries on.
++ */
++object WakePhrases {
++  const val DEFAULT_SNOOZE_MINUTES = 10
++  private const val MAX_SNOOZE_MINUTES = 30
++
++  private val ONES =
++    listOf(
++        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
++        "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
++        "nineteen",
++      )
++      .withIndex()
++      .associate { it.value to it.index }
++  private val TENS = mapOf("twenty" to 20, "thirty" to 30, "forty" to 40, "fifty" to 50)
++  private val NEGATIONS = setOf("not", "never", "isn't", "ain't", "don't", "can't", "wasn't")
++  private val MINUTE_WORDS = setOf("min", "mins", "minute", "minutes")
++
++  fun parse(heard: String): WakeCommand? {
++    val words =
++      heard
++        .lowercase(Locale.US)
++        .replace('\u2019', '\'')
++        .replace(Regex("(\\d)([a-z])"), "$1 $2")
++        .replace(Regex("[^a-z0-9' ]"), " ")
++        .split(' ')
++        .filter { it.isNotEmpty() }
++    if (words.isEmpty()) return null
++
++    // Snooze is checked first: if both could match, ringing again later is the safe mistake.
++    val wantsMore = "more" in words || "snooze" in words || "later" in words
++    val hasMinutes = words.any { it in MINUTE_WORDS }
++    val number = findNumber(words)
++    if (number != null && number > 0 && (hasMinutes || wantsMore)) {
++      return WakeCommand.Snooze(number.coerceAtMost(MAX_SNOOZE_MINUTES))
++    }
++    if ("snooze" in words || (hasMinutes && wantsMore) || words.joinToString(" ") in setOf("later", "more time", "more sleep")) {
++      return WakeCommand.Snooze(DEFAULT_SNOOZE_MINUTES)
++    }
++
++    if (words.any { it in NEGATIONS }) return null
++    val text = words.joinToString(" ")
++    val saysAwake =
++      Regex("\\b(i'm|im|i am)( \\w+)? (awake|up)\\b").containsMatchIn(text) ||
++        text in setOf("awake", "stop", "stop it", "okay stop", "ok stop", "stop the alarm")
++    return if (saysAwake) WakeCommand.Awake else null
++  }
++
++  private fun findNumber(words: List<String>): Int? {
++    for ((i, word) in words.withIndex()) {
++      word.toIntOrNull()?.let { return it }
++      TENS[word]?.let { tens ->
++        val ones = words.getOrNull(i + 1)?.let { ONES[it] }?.takeIf { it in 1..9 } ?: 0
++        return tens + ones
++      }
++      ONES[word]?.let { return it }
++    }
++    return null
++  }
++}
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeService.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeService.kt
+new file mode 100644
+index 0000000..06057a9
+--- /dev/null
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeService.kt
+@@ -0,0 +1,493 @@
++package com.google.ai.edge.gallery.wake
++
++import android.Manifest
++import android.app.Notification
++import android.app.NotificationChannel
++import android.app.NotificationManager
++import android.app.PendingIntent
++import android.app.Service
++import android.content.Intent
++import android.content.pm.PackageManager
++import android.content.pm.ServiceInfo
++import android.media.AudioAttributes
++import android.media.AudioManager
++import android.media.MediaPlayer
++import android.media.RingtoneManager
++import android.media.ToneGenerator
++import android.os.Bundle
++import android.os.IBinder
++import android.os.PowerManager
++import android.os.SystemClock
++import android.os.VibrationAttributes
++import android.os.VibrationEffect
++import android.os.VibratorManager
++import android.speech.RecognitionListener
++import android.speech.RecognizerIntent
++import android.speech.SpeechRecognizer
++import android.speech.tts.TextToSpeech
++import android.speech.tts.UtteranceProgressListener
++import android.util.Log
++import androidx.core.app.NotificationCompat
++import androidx.core.app.ServiceCompat
++import java.time.LocalTime
++import java.time.format.DateTimeFormatter
++import java.util.Locale
++import kotlin.coroutines.resume
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.cancel
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.suspendCancellableCoroutine
++import kotlinx.coroutines.withTimeoutOrNull
++
++/** What the wake-up screen shows. */
++data class WakeState(
++  val line: String = "",
++  val listening: Boolean = false,
++  /** 0 is gentle. Each unanswered round adds one. */
++  val round: Int = 0,
++)
++
++/**
++ * Wakes the user by talking: say a line, listen for an answer, and try again louder. A ringtone
++ * joins from the third round, and takes over at once if the voice does not work.
++ */
++class WakeService : Service() {
++  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
++  private var started = false
++  private var tts: TextToSpeech? = null
++  private var recognizer: SpeechRecognizer? = null
++  private var player: MediaPlayer? = null
++  private var tone: ToneGenerator? = null
++  private var wakeLock: PowerManager.WakeLock? = null
++  private var savedVolume: Int? = null
++
++  override fun onBind(intent: Intent?): IBinder? = null
++
++  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
++    when (intent?.action) {
++      ACTION_AWAKE -> {
++        if (started) awake() else stopSelf()
++        return START_NOT_STICKY
++      }
++      ACTION_SNOOZE -> {
++        if (started) snooze(WakePhrases.DEFAULT_SNOOZE_MINUTES) else stopSelf()
++        return START_NOT_STICKY
++      }
++    }
++    ServiceCompat.startForeground(
++      this,
++      NOTIFICATION_ID,
++      buildNotification(),
++      ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
++    )
++    if (!started) {
++      started = true
++      state.value = WakeState()
++      acquireWakeLock()
++      raiseAlarmVolume()
++      scope.launch { run() }
++    }
++    return START_STICKY
++  }
++
++  private suspend fun run() {
++    try {
++      val voiceWorks = withTimeoutOrNull(TTS_START_TIMEOUT_MS) { startVoice() } ?: false
++      if (!voiceWorks) Log.w(TAG, "No voice available, ringing instead")
++      val lines = WakeAlarms.load(this)?.lines.orEmpty() + DEFAULT_LINES
++      val startedAt = SystemClock.elapsedRealtime()
++      var round = 0
++      while (SystemClock.elapsedRealtime() - startedAt < GIVE_UP_AFTER_MS) {
++        val line = lineFor(round, lines)
++        state.value = WakeState(line = line, round = round)
++        val spoke = voiceWorks && speak(line, round)
++        if (!spoke) ring(RING_WITHOUT_VOICE_MS)
++
++        val command = listen()
++        if (command is WakeCommand.Awake) return awake()
++        if (command is WakeCommand.Snooze) {
++          speak("Okay. ${command.minutes} more minutes.", 0)
++          return snooze(command.minutes)
++        }
++        if (spoke && round >= RING_FROM_ROUND) ring(RING_BETWEEN_LINES_MS)
++        round++
++      }
++      // Nobody answered for 20 minutes. Try again later, but not forever.
++      val missed = (WakeAlarms.load(this)?.unanswered ?: 0) + 1
++      if (missed >= MAX_UNANSWERED) finishAlarm(null)
++      else snooze(WakePhrases.DEFAULT_SNOOZE_MINUTES, unanswered = missed)
++    } catch (e: CancellationException) {
++      throw e
++    } catch (e: Exception) {
++      Log.e(TAG, "Wake-up loop failed, ringing until stopped", e)
++      state.value = state.value.copy(listening = false)
++      startRinging()
++    }
++  }
++
++  private fun lineFor(round: Int, lines: List<String>): String {
++    val line = lines[round % lines.size]
++    // The time is added here because the model can't know it when it writes the lines.
++    return if (round % 3 == 0) "$line It's ${LocalTime.now().format(SPOKEN_TIME)}." else line
++  }
++
++  // Voice
++
++  private suspend fun startVoice(): Boolean {
++    val ready = suspendCancellableCoroutine { continuation ->
++      tts =
++        TextToSpeech(applicationContext) { status ->
++          if (continuation.isActive) continuation.resume(status == TextToSpeech.SUCCESS)
++        }
++    }
++    val engine = tts
++    if (!ready || engine == null) return false
++    if (engine.setLanguage(Locale.US) < TextToSpeech.LANG_AVAILABLE) return false
++    engine.setAudioAttributes(ALARM_AUDIO)
++    return true
++  }
++
++  /** Says [text] and waits for it to end. Returns false if it could not be said. */
++  private suspend fun speak(text: String, round: Int): Boolean {
++    val engine = tts ?: return false
++    val level = round.coerceAtMost(3)
++    engine.setSpeechRate(floatArrayOf(0.9f, 1.0f, 1.08f, 1.15f)[level])
++    engine.setPitch(floatArrayOf(1.0f, 1.0f, 1.05f, 1.1f)[level])
++    val params =
++      Bundle().apply {
++        putFloat(
++          TextToSpeech.Engine.KEY_PARAM_VOLUME,
++          floatArrayOf(0.45f, 0.7f, 1.0f, 1.0f)[level],
++        )
++      }
++    val spoke =
++      withTimeoutOrNull(SPEAK_TIMEOUT_MS) {
++        suspendCancellableCoroutine { continuation ->
++          fun end(ok: Boolean) {
++            if (continuation.isActive) continuation.resume(ok)
++          }
++          engine.setOnUtteranceProgressListener(
++            object : UtteranceProgressListener() {
++              override fun onStart(utteranceId: String?) {}
++
++              override fun onDone(utteranceId: String?) = end(true)
++
++              @Deprecated("Deprecated in Java")
++              override fun onError(utteranceId: String?) = end(false)
++
++              override fun onError(utteranceId: String?, errorCode: Int) = end(false)
++            }
++          )
++          val queued = engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, "wake-$round")
++          if (queued != TextToSpeech.SUCCESS) end(false)
++        }
++      }
++    if (spoke == null) engine.stop()
++    return spoke ?: false
++  }
++
++  // Listening
++
++  /** Listens for an answer. Without a microphone it just leaves a short gap. */
++  private suspend fun listen(): WakeCommand? {
++    // Android only lets an app use the microphone while its screen is showing.
++    val canListen =
++      screenVisible.value &&
++        checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
++          PackageManager.PERMISSION_GRANTED &&
++        SpeechRecognizer.isRecognitionAvailable(this)
++    if (!canListen) {
++      delay(QUIET_GAP_MS)
++      return null
++    }
++    state.value = state.value.copy(listening = true)
++    val began = SystemClock.elapsedRealtime()
++    val heard =
++      try {
++        withTimeoutOrNull(LISTEN_TIMEOUT_MS) { recognize() }.orEmpty()
++      } catch (e: RuntimeException) {
++        if (e is CancellationException) throw e
++        Log.e(TAG, "Speech recognition is not usable", e)
++        emptyList()
++      }
++    recognizer?.cancel()
++    state.value = state.value.copy(listening = false)
++    val command = heard.firstNotNullOfOrNull { WakePhrases.parse(it) }
++    // If recognition failed at once, still leave a gap between lines.
++    if (command == null && SystemClock.elapsedRealtime() - began < QUIET_GAP_MS) {
++      delay(QUIET_GAP_MS)
++    }
++    return command
++  }
++
++  private suspend fun recognize(): List<String> = suspendCancellableCoroutine { continuation ->
++    fun end(results: List<String>) {
++      if (continuation.isActive) continuation.resume(results)
++    }
++    val speech =
++      recognizer
++        ?: (if (SpeechRecognizer.isOnDeviceRecognitionAvailable(this))
++            SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
++          else SpeechRecognizer.createSpeechRecognizer(this))
++          .also { recognizer = it }
++    speech.setRecognitionListener(
++      object : RecognitionListener {
++        override fun onResults(results: Bundle?) =
++          end(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty())
++
++        override fun onError(error: Int) {
++          Log.d(TAG, "Speech recognition ended with code $error")
++          end(emptyList())
++        }
++
++        override fun onReadyForSpeech(params: Bundle?) {}
++
++        override fun onBeginningOfSpeech() {}
++
++        override fun onRmsChanged(rmsdB: Float) {}
++
++        override fun onBufferReceived(buffer: ByteArray?) {}
++
++        override fun onEndOfSpeech() {}
++
++        override fun onPartialResults(partialResults: Bundle?) {}
++
++        override fun onEvent(eventType: Int, params: Bundle?) {}
++      }
++    )
++    speech.startListening(
++      Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
++        putExtra(
++          RecognizerIntent.EXTRA_LANGUAGE_MODEL,
++          RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
++        )
++        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
++        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
++        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
++      }
++    )
++  }
++
++  // Backup sound
++
++  private suspend fun ring(millis: Long) {
++    startRinging()
++    try {
++      delay(millis)
++    } finally {
++      stopRinging()
++    }
++  }
++
++  private fun startRinging() {
++    stopRinging()
++    vibrator()
++      .vibrate(
++        VibrationEffect.createWaveform(longArrayOf(0, 600, 400), 0),
++        VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM),
++      )
++    val sounds =
++      listOf(RingtoneManager.TYPE_ALARM, RingtoneManager.TYPE_RINGTONE).mapNotNull {
++        RingtoneManager.getDefaultUri(it)
++      }
++    for (sound in sounds) {
++      val candidate = MediaPlayer()
++      try {
++        candidate.setAudioAttributes(ALARM_AUDIO)
++        candidate.setDataSource(this, sound)
++        candidate.isLooping = true
++        candidate.prepare()
++        candidate.start()
++        player = candidate
++        return
++      } catch (e: Exception) {
++        Log.w(TAG, "Could not play $sound", e)
++        candidate.release()
++      }
++    }
++    // No playable alarm sound on this phone: use a built-in tone.
++    try {
++      tone =
++        ToneGenerator(AudioManager.STREAM_ALARM, ToneGenerator.MAX_VOLUME).also {
++          it.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD)
++        }
++    } catch (e: RuntimeException) {
++      Log.e(TAG, "Could not play the backup tone", e)
++    }
++  }
++
++  private fun stopRinging() {
++    player?.release()
++    player = null
++    tone?.release()
++    tone = null
++    vibrator().cancel()
++  }
++
++  // Ending
++
++  private fun awake() = finishAlarm(WakeOutcome.Awake)
++
++  private fun finishAlarm(result: WakeOutcome?) {
++    try {
++      WakeAlarms.finish(this)
++    } catch (e: Exception) {
++      Log.e(TAG, "Failed to update the alarm", e)
++    }
++    end(result)
++  }
++
++  private fun snooze(minutes: Int, unanswered: Int = 0) {
++    val alarm = WakeAlarms.load(this)
++    try {
++      checkNotNull(alarm) { "No stored alarm to snooze" }
++      WakeAlarms.snooze(this, alarm, minutes, unanswered)
++    } catch (e: Exception) {
++      // Never go quiet without another alarm pending.
++      Log.e(TAG, "Snooze failed, so the alarm stays on", e)
++      startRinging()
++      return
++    }
++    end(WakeOutcome.Snoozed(minutes))
++  }
++
++  private fun end(result: WakeOutcome?) {
++    // Only an open screen can show this, and it must not appear the next time one opens.
++    outcome.value = result.takeIf { screenVisible.value }
++    scope.cancel()
++    state.value = null
++    stopForeground(STOP_FOREGROUND_REMOVE)
++    stopSelf()
++  }
++
++  override fun onDestroy() {
++    scope.cancel()
++    state.value = null
++    stopRinging()
++    tts?.shutdown()
++    recognizer?.destroy()
++    savedVolume?.let { setAlarmVolume(it) }
++    wakeLock?.takeIf { it.isHeld }?.release()
++    super.onDestroy()
++  }
++
++  // Phone state
++
++  private fun raiseAlarmVolume() {
++    val audio = getSystemService(AudioManager::class.java)
++    val current = audio.getStreamVolume(AudioManager.STREAM_ALARM)
++    val wanted = (audio.getStreamMaxVolume(AudioManager.STREAM_ALARM) * 0.8f).toInt()
++    if (current < wanted) {
++      savedVolume = current
++      setAlarmVolume(wanted)
++    }
++  }
++
++  private fun setAlarmVolume(level: Int) {
++    try {
++      getSystemService(AudioManager::class.java)
++        .setStreamVolume(AudioManager.STREAM_ALARM, level, 0)
++    } catch (e: SecurityException) {
++      Log.w(TAG, "Not allowed to change the alarm volume", e)
++    }
++  }
++
++  private fun acquireWakeLock() {
++    wakeLock =
++      getSystemService(PowerManager::class.java)
++        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mobileai:wake")
++        .apply { acquire(GIVE_UP_AFTER_MS + 60_000L) }
++  }
++
++  private fun vibrator() = getSystemService(VibratorManager::class.java).defaultVibrator
++
++  private fun buildNotification(): Notification {
++    getSystemService(NotificationManager::class.java)
++      .createNotificationChannel(
++        NotificationChannel(CHANNEL_ID, "Wake-up alarm", NotificationManager.IMPORTANCE_HIGH)
++          .apply {
++            setSound(null, null)
++            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
++          }
++      )
++    val screen =
++      PendingIntent.getActivity(
++        this,
++        2,
++        Intent(this, WakeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
++        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
++      )
++    fun action(name: String, code: Int): PendingIntent =
++      PendingIntent.getService(
++        this,
++        code,
++        Intent(this, WakeService::class.java).setAction(name),
++        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
++      )
++    return NotificationCompat.Builder(this, CHANNEL_ID)
++      .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
++      .setContentTitle("Time to wake up")
++      .setContentText("Tap to open, then answer out loud")
++      .setCategory(NotificationCompat.CATEGORY_ALARM)
++      .setPriority(NotificationCompat.PRIORITY_MAX)
++      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
++      .setOngoing(true)
++      .setContentIntent(screen)
++      .setFullScreenIntent(screen, true)
++      .addAction(0, "I'm awake", action(ACTION_AWAKE, 3))
++      .addAction(0, "10 more minutes", action(ACTION_SNOOZE, 4))
++      .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
++      .build()
++  }
++
++  sealed interface WakeOutcome {
++    data object Awake : WakeOutcome
++
++    data class Snoozed(val minutes: Int) : WakeOutcome
++  }
++
++  companion object {
++    private const val TAG = "WakeService"
++    const val ACTION_AWAKE = "wake.AWAKE"
++    const val ACTION_SNOOZE = "wake.SNOOZE"
++    private const val CHANNEL_ID = "wake_alarm"
++    private const val NOTIFICATION_ID = 7301
++    private const val RING_FROM_ROUND = 2
++    private const val MAX_UNANSWERED = 3
++    private const val TTS_START_TIMEOUT_MS = 5_000L
++    private const val SPEAK_TIMEOUT_MS = 25_000L
++    private const val LISTEN_TIMEOUT_MS = 8_000L
++    private const val QUIET_GAP_MS = 4_000L
++    private const val RING_BETWEEN_LINES_MS = 8_000L
++    private const val RING_WITHOUT_VOICE_MS = 20_000L
++    private const val GIVE_UP_AFTER_MS = 20 * 60_000L
++    private val SPOKEN_TIME = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
++    private val ALARM_AUDIO: AudioAttributes =
++      AudioAttributes.Builder()
++        .setUsage(AudioAttributes.USAGE_ALARM)
++        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
++        .build()
++    private val DEFAULT_LINES =
++      listOf(
++        "Hey, time to wake up.",
++        "Come on, you can't sleep all day. Feet on the floor.",
++        "Wake up! Wake up! I'm not stopping until you answer me!",
++      )
++
++    private val state = MutableStateFlow<WakeState?>(null)
++    /** Null when the alarm is not going off. */
++    val wakeState: StateFlow<WakeState?> = state
++
++    /** How the last alarm ended. The screen reads it, then clears it. */
++    val outcome = MutableStateFlow<WakeOutcome?>(null)
++
++    /** Set by [WakeActivity], because the microphone needs a visible screen. */
++    val screenVisible = MutableStateFlow(false)
++  }
++}
+diff --git a/Android/src/app/src/test/java/com/google/ai/edge/gallery/wake/WakeTest.kt b/Android/src/app/src/test/java/com/google/ai/edge/gallery/wake/WakeTest.kt
+new file mode 100644
+index 0000000..ececa05
+--- /dev/null
++++ b/Android/src/app/src/test/java/com/google/ai/edge/gallery/wake/WakeTest.kt
+@@ -0,0 +1,50 @@
++package com.google.ai.edge.gallery.wake
++
++import java.time.ZoneId
++import java.time.ZonedDateTime
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Test
++
++class WakeTest {
++  @Test
++  fun awake() {
++    for (said in listOf("I'm awake", "im awake", "I am awake", "okay I'm up", "I\u2019m already awake", "stop")) {
++      assertEquals(said, WakeCommand.Awake, WakePhrases.parse(said))
++    }
++  }
++
++  @Test
++  fun snooze() {
++    val expected =
++      mapOf(
++        "ten more minutes" to 10,
++        "10 more mins" to 10,
++        "10mins" to 10,
++        "five more minutes please" to 5,
++        "twenty five minutes" to 25,
++        "snooze" to 10,
++        "a few more minutes" to 10,
++        "I'm up in five minutes" to 5,
++        "ninety no 90 minutes" to 30,
++      )
++    for ((said, minutes) in expected) {
++      assertEquals(said, WakeCommand.Snooze(minutes), WakePhrases.parse(said))
++    }
++  }
++
++  @Test
++  fun unclearSpeechKeepsTheAlarmGoing() {
++    for (said in listOf("", "I'm not awake", "I am not up", "what", "wake up", "don't stop", "one", "leave me alone")) {
++      assertNull(said, WakePhrases.parse(said))
++    }
++  }
++
++  @Test
++  fun nextOccurrenceIsTodayOrTomorrow() {
++    val now = ZonedDateTime.of(2026, 12, 31, 22, 15, 30, 0, ZoneId.of("America/New_York"))
++    assertEquals("2026-12-31T22:16", nextOccurrence(22, 16, now).toLocalDateTime().toString())
++    assertEquals("2027-01-01T22:15", nextOccurrence(22, 15, now).toLocalDateTime().toString())
++    assertEquals("2027-01-01T06:30", nextOccurrence(6, 30, now).toLocalDateTime().toString())
++  }
++}
