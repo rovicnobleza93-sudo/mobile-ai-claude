@@ -18,5 +18,5 @@ Updating a skill here does not update the phone. Remove it there and load it aga
 
 | Skill | Try saying | Tested offline |
 |---|---|---|
-| daily-brief | "What's my day look like?" | not yet |
-| quick-capture | "Remind me to drink water in 30 minutes" | not yet |
+| daily-brief | "What's my day look like?" | runs on phone (E2B, Wi-Fi on, empty calendar); airplane mode not tested |
+| quick-capture | "Remind me to drink water in 30 minutes" | runs on phone (E2B, Wi-Fi on); airplane mode not tested |
