@@ -46,7 +46,10 @@ jobs:
         working-directory: gallery/Android/src
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon :app:testDebugUnitTest --tests "*.wake.*" :app:assembleRelease
+          # One at a time: compiling both versions of the app together runs out of memory.
+          MEMORY=("-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g" "-Pkotlin.daemon.jvmargs=-Xmx6g")
+          ./gradlew --no-daemon "${MEMORY[@]}" :app:assembleRelease
+          ./gradlew --no-daemon "${MEMORY[@]}" :app:testDebugUnitTest --tests "*.wake.*"
       # The key is made after the third-party build, so build code never sees it.
       - name: Sign with our own key
         id: sign
