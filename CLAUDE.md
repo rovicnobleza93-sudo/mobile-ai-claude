@@ -9,7 +9,7 @@ Checked against Gallery source 1.0.25 (17 Dec 2026). Recheck after app updates.
 2. One folder per skill in `skills/`, kebab-case, with a `SKILL.md`. The folder name matches `name`.
 3. Keep instructions short, with numbered steps and exact tool parameters. Gemma runs with a small context.
 4. Never put three hyphens in a row in the body of a SKILL.md. The app splits the file on them.
-5. No personal data, phone numbers, keys or tokens in this repo. It is public if GitHub Pages is used.
+5. No personal data, phone numbers, keys or tokens in this repo. The repo is public.
 6. A skill is "working" only after it passes on the phone in airplane mode. Record that in README.md.
 
 ## What Gemma can do in the stock app
@@ -29,6 +29,6 @@ Checked against Gallery source 1.0.25 (17 Dec 2026). Recheck after app updates.
 - Opening apps, changing settings and tapping the screen are not available to skills. They need a modified app or a separate automation app.
 
 ## Offline loading
-- Text-only skills: load from URL once. The instructions are saved on the phone.
+- Text-only skills: load once from the raw.githubusercontent.com folder URL (no GitHub Pages needed). The instructions are saved on the phone.
 - JavaScript skills: use "Import local skill". Loaded by URL, their scripts are fetched from the web and fail offline.
 - MCP servers need a network connection. Do not rely on them here.
