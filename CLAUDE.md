@@ -29,8 +29,11 @@ Checked against Gallery source 1.0.25 (17 Dec 2026). Recheck after app updates.
 - Opening apps, changing settings and tapping the screen are not available to skills. They need a modified app or a separate automation app.
 
 ## Our own app
-`app/` builds a modified Edge Gallery ("Mobile AI") that adds `set_alarm`, enabled by its built-in `set-alarm` skill. See `app/README.md`.
-- Keep `versionName` identical to the official one. The app uses it to find its model list, so a changed name means no models.
+- `app/` holds our build of Edge Gallery. Read `app/README.md` before changing it.
+- Follow `DESIGN.md` for every screen. Check `RESOURCES.md` for repos and licenses before borrowing code.
+- Keep `versionName` the same as the official app. It is used to find the model list, so a changed name means no models.
+- `.claude/skills/` holds Google's own Android guides. Use them when you change the app.
+- It adds `set_alarm` and `cancel_alarm`, used by its built-in `set-alarm` skill.
 
 ## Offline loading
 - Text-only skills: load once from the raw.githubusercontent.com folder URL (no GitHub Pages needed). The instructions are saved on the phone.
