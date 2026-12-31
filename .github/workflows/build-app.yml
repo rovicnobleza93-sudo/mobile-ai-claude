@@ -3,7 +3,7 @@ name: Build Mobile AI app
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'gemma-**']
     paths:
       - 'app/*.patch'
       - 'app/GALLERY_COMMIT'
@@ -53,6 +53,8 @@ jobs:
       # The key is made after the third-party build, so build code never sees it.
       - name: Sign with our own key
         id: sign
+        # Other branches only check that the app builds and passes its tests.
+        if: github.ref == 'refs/heads/main'
         env:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
