@@ -8,4 +8,17 @@ Our own build of [Google AI Edge Gallery](https://github.com/google-ai-edge/gall
 
 GitHub builds the app with `.github/workflows/build-app.yml` and puts the APK in Releases.
 
-Status: not tested on a phone yet. Test an alarm a few minutes away before trusting it to wake you up.
+## Install
+1. On the phone, open this repo's **Releases** and download `mobile-ai.apk`. Allow installs from the browser if Android asks.
+2. Open **Mobile AI** on Wi-Fi and download a Gemma 4 model. It is a separate app from Edge Gallery, so it needs its own copy.
+3. Open Agent Skills, tap **Skills**, and check that `set-alarm` is on.
+
+Ignore any "new release" banner in the app. It leads to the official Edge Gallery, which has no `set_alarm`.
+
+## Test
+1. Turn on airplane mode, check the alarm volume, and say "Set an alarm in 3 minutes".
+2. Allow the action. The Clock app opens. If it shows a Save button, tap it. Check that the alarm is there and on.
+3. Swipe Mobile AI away from recent apps, lock the phone and wait for the ring.
+4. Repeat with a clock time, such as "wake me up at 6:30 in the morning", and check the time in the Clock app.
+
+Status: compiles, but not tested on a phone yet. Pass the test above before trusting it to wake you up.
