@@ -1,0 +1,98 @@
+name: Build Mobile AI app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'app/*.patch'
+      - 'app/GALLERY_COMMIT'
+      - '.github/workflows/build-app.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-app
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MOBILE_AI_VERSION_CODE: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+      - name: Read the Edge Gallery version to build
+        id: gallery
+        run: echo "commit=$(tr -d '[:space:]' < repo/app/GALLERY_COMMIT)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: google-ai-edge/gallery
+          ref: ${{ steps.gallery.outputs.commit }}
+          path: gallery
+          persist-credentials: false
+      - name: Apply our changes
+        run: git -C gallery apply --verbose ../repo/app/set-alarm.patch
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK Platform 37
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" > /dev/null || true
+      - name: Build
+        working-directory: gallery/Android/src
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+      # The key is made after the third-party build, so build code never sees it.
+      - name: Sign with our own key
+        id: sign
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SIGNING_PASSWORD" ]; then
+            echo "::notice::The app compiles. Add the SIGNING_PASSWORD secret, then run this again to get an APK."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${#SIGNING_PASSWORD}" -lt 16 ]; then
+            echo "::error::SIGNING_PASSWORD must be at least 16 characters, because the locked key is in a public repo."
+            exit 1
+          fi
+          KEY="$RUNNER_TEMP/key.p12"
+          LOCKED=repo/app/signing-key.enc
+          LOCK=(-aes-256-cbc -pbkdf2 -iter 1000000 -md sha256 -pass env:SIGNING_PASSWORD)
+          if [ -f "$LOCKED" ]; then
+            openssl enc -d "${LOCK[@]}" -in "$LOCKED" -out "$KEY"
+          else
+            keytool -genkeypair -keystore "$KEY" -storetype PKCS12 -storepass:env SIGNING_PASSWORD \
+              -alias mobileai -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Mobile AI"
+            openssl enc "${LOCK[@]}" -salt -in "$KEY" -out "$LOCKED"
+            cd repo
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add app/signing-key.enc
+            git commit -m "Add locked app signing key"
+            git pull --rebase
+            git push
+            cd ..
+          fi
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$TOOLS/apksigner" sign --ks "$KEY" --ks-type PKCS12 --ks-key-alias mobileai \
+            --ks-pass env:SIGNING_PASSWORD --out mobile-ai.apk \
+            gallery/Android/src/app/build/outputs/apk/release/app-release.apk
+          "$TOOLS/apksigner" verify --print-certs mobile-ai.apk
+          rm -f "$KEY"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Publish the APK
+        if: steps.sign.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "app-${{ github.run_number }}" mobile-ai.apk \
+            --repo "${{ github.repository }}" --title "Mobile AI app ${{ github.run_number }}" \
+            --notes "Unofficial build of Google AI Edge Gallery (Apache 2.0) with a set-alarm action. Not made or endorsed by Google."
