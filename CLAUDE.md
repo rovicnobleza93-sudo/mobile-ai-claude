@@ -34,6 +34,8 @@ Checked against Gallery source 1.0.25 (17 Dec 2026). Recheck after app updates.
 - Keep `versionName` the same as the official app. It is used to find the model list, so a changed name means no models.
 - `.claude/skills/` holds Google's own Android guides. Use them when you change the app.
 - It adds `set_alarm` and `cancel_alarm`, used by its built-in `set-alarm` skill.
+- The absolute rule for the alarm: never leave the user in silence with nothing pending unless they answered. Check every change against the what-if table in `app/README.md`.
+- `ACCESS.md` lists the ways to give Gemma more access to the phone, and their risks.
 
 ## Offline loading
 - Text-only skills: load once from the raw.githubusercontent.com folder URL (no GitHub Pages needed). The instructions are saved on the phone.
