@@ -1878,18 +1878,27 @@ index 0000000..4c69520
 +  }
 +}
 diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/llmchat/LlmChatModelHelper.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/llmchat/LlmChatModelHelper.kt
-index ac90849..159a0f0 100644
+index ac90849..865aede 100644
 --- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/llmchat/LlmChatModelHelper.kt
 +++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/llmchat/LlmChatModelHelper.kt
-@@ -43,6 +43,7 @@ import com.google.ai.edge.gallery.runtime.EXTRA_CONTEXT_MAX_OUTPUT_TOKENS
+@@ -43,6 +43,8 @@ import com.google.ai.edge.gallery.runtime.EXTRA_CONTEXT_MAX_OUTPUT_TOKENS
  import com.google.ai.edge.gallery.runtime.LlmConversationInstance
  import com.google.ai.edge.gallery.runtime.LlmModelHelper
  import com.google.ai.edge.gallery.runtime.ResultListener
++import com.google.ai.edge.gallery.wake.WakeBrain
 +import com.google.ai.edge.gallery.wake.WakeModel
  import com.google.ai.edge.litertlm.Backend
  import com.google.ai.edge.litertlm.Content
  import com.google.ai.edge.litertlm.Contents
-@@ -303,6 +304,13 @@ object LlmChatModelHelper : LlmModelHelper {
+@@ -199,6 +201,7 @@ object LlmChatModelHelper : LlmModelHelper {
+     createInitialConversation: ((Engine) -> Conversation)?,
+   ): String? {
+     model.markInitializationStarted()
++    WakeBrain.waitUntilFree(millis = 20_000)
+     // Prepare options.
+     val maxTokens =
+       model.getIntConfigValue(key = ConfigKeys.MAX_TOKENS, defaultValue = DEFAULT_MAX_TOKEN)
+@@ -303,6 +306,13 @@ object LlmChatModelHelper : LlmModelHelper {
        return errorMsg
      }
      metricsTracker.onModelInitialized()
@@ -1903,7 +1912,7 @@ index ac90849..159a0f0 100644
      return null
    }
  
-@@ -433,6 +441,7 @@ object LlmChatModelHelper : LlmModelHelper {
+@@ -433,6 +443,7 @@ object LlmChatModelHelper : LlmModelHelper {
      }
  
      val instance = model.instance as LlmModelInstance
@@ -2616,10 +2625,10 @@ index 0000000..f108528
 +}
 diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeAlarm.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeAlarm.kt
 new file mode 100644
-index 0000000..4bfb315
+index 0000000..d6538c7
 --- /dev/null
 +++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeAlarm.kt
-@@ -0,0 +1,347 @@
+@@ -0,0 +1,365 @@
 +package com.google.ai.edge.gallery.wake
 +
 +import android.app.AlarmManager
@@ -2628,11 +2637,14 @@ index 0000000..4bfb315
 +import android.content.BroadcastReceiver
 +import android.content.Context
 +import android.content.Intent
++import android.os.PowerManager
 +import android.util.Log
 +import java.time.Instant
 +import java.time.LocalTime
 +import java.time.ZoneId
 +import java.time.ZonedDateTime
++import java.time.format.DateTimeFormatter
++import java.util.Locale
 +import kotlin.math.abs
 +import org.json.JSONObject
 +
@@ -2716,6 +2728,7 @@ index 0000000..4bfb315
 +  private const val MISSED_GRACE_MILLIS = 60 * 60 * 1000L
 +  /** Lets the clock app ring first when it has the alarm too. */
 +  private const val BACKUP_DELAY_MILLIS = 15_000L
++  private const val DAY_MILLIS = 24 * 60 * 60 * 1000L
 +  private const val WATCHDOG_MILLIS = 3 * 60_000L
 +
 +  fun load(context: Context): WakeAlarm? {
@@ -2897,11 +2910,20 @@ index 0000000..4bfb315
 +    if (!alarm.fired) {
 +      if (clockChanged) {
 +        next = nextMillis(alarm.hour, alarm.minute)
++        // The clock may have jumped right over the alarm. Then it is due now, not tomorrow.
++        val justPassed = now - (next - DAY_MILLIS) < MISSED_GRACE_MILLIS
++        if (justPassed && alarm.nextAtMillis - now < DAY_MILLIS / 2) next = now + 5_000
 +      } else if (next <= now) {
 +        // Missed while the phone was off: go off now if it was recent.
 +        if (now - next < MISSED_GRACE_MILLIS) next = now + 5_000
 +        else if (alarm.daily) next = nextMillis(alarm.hour, alarm.minute)
-+        else if (snooze == 0L) return clear(context)
++        else if (snooze == 0L) {
++          notifyMissedAlarm(
++            context,
++            "Your phone was off at ${localTime(next).format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))}.",
++          )
++          return clear(context)
++        }
 +      }
 +    } else if (snooze == 0L) {
 +      return clear(context)
@@ -2939,6 +2961,11 @@ index 0000000..4bfb315
 +/** Runs at the alarm time. */
 +class WakeReceiver : BroadcastReceiver() {
 +  override fun onReceive(context: Context, intent: Intent) {
++    // Keeps the phone awake until the service has its own lock.
++    context
++      .getSystemService(PowerManager::class.java)
++      .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mobileai:fire")
++      .acquire(10_000)
 +    // Start the sound before the bookkeeping, so a storage problem can't silence the alarm.
 +    context.startForegroundService(Intent(context, WakeService::class.java))
 +    if (intent.action != ACTION_WATCHDOG) WakeAlarms.onFired(context)
@@ -2969,13 +2996,14 @@ index 0000000..4bfb315
 +}
 diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeBrain.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeBrain.kt
 new file mode 100644
-index 0000000..c018014
+index 0000000..6ea0304
 --- /dev/null
 +++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeBrain.kt
-@@ -0,0 +1,218 @@
+@@ -0,0 +1,237 @@
 +package com.google.ai.edge.gallery.wake
 +
 +import android.content.Context
++import android.os.SystemClock
 +import android.util.Log
 +import com.google.ai.edge.gallery.data.Model
 +import com.google.ai.edge.gallery.ui.llmchat.LlmChatModelHelper
@@ -2988,6 +3016,7 @@ index 0000000..c018014
 +import com.google.ai.edge.litertlm.SamplerConfig
 +import java.io.File
 +import java.util.concurrent.Executors
++import java.util.concurrent.atomic.AtomicInteger
 +import kotlinx.coroutines.CancellationException
 +import kotlinx.coroutines.CoroutineScope
 +import kotlinx.coroutines.Deferred
@@ -3058,8 +3087,7 @@ index 0000000..c018014
 +
 +/** Gemma, loaded for one wake-up. Every call to the engine runs on one thread, in order. */
 +class WakeBrain(private val context: Context, private val instructions: String) {
-+  private val executor = Executors.newSingleThreadExecutor()
-+  private val scope = CoroutineScope(SupervisorJob() + executor.asCoroutineDispatcher())
++  private val scope = CoroutineScope(SupervisorJob() + ENGINE_THREAD)
 +  private var engine: Engine? = null
 +  @Volatile private var conversation: Conversation? = null
 +  private var turns = 0
@@ -3078,9 +3106,12 @@ index 0000000..c018014
 +      return
 +    }
 +    WakeModel.setInUse(context, true)
++    newest = this
++    openBrains.incrementAndGet()
 +    loading =
 +      scope.async {
 +        try {
++          if (closed) return@async false
 +          WakeModel.closeChat()
 +          val created =
 +            Engine(
@@ -3133,7 +3164,10 @@ index 0000000..c018014
 +        stopAnswer()
 +        throw e
 +      }
-+    if (!answer.isCompleted) stopAnswer()
++    if (!answer.isCompleted) {
++      answer.cancel()
++      stopAnswer()
++    }
 +    return text?.let { WakeText.clean(it) }?.takeIf { it.isNotEmpty() }
 +  }
 +
@@ -3178,13 +3212,25 @@ index 0000000..c018014
 +      }
 +      conversation = null
 +      engine = null
-+      WakeModel.setInUse(context, false)
-+      executor.shutdown()
++      if (loading != null) openBrains.decrementAndGet()
++      // A newer wake-up may be loading already, and this mark protects it.
++      if (newest === this@WakeBrain) WakeModel.setInUse(context, false)
 +    }
 +  }
 +
 +  companion object {
 +    private const val TAG = "WakeBrain"
++    /** Shared, so a new wake-up can't load its model before the last one has let go. */
++    private val ENGINE_THREAD = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
++    private val openBrains = AtomicInteger(0)
++    @Volatile private var newest: WakeBrain? = null
++
++    /** Blocks until no wake-up holds the model, so the chat does not load a second copy. */
++    fun waitUntilFree(millis: Long) {
++      val until = SystemClock.elapsedRealtime() + millis
++      while (openBrains.get() > 0 && SystemClock.elapsedRealtime() < until) Thread.sleep(100)
++    }
++
 +    private const val SAY_TIMEOUT_MS = 20_000L
 +    private const val MAX_OUTPUT_TOKENS = 70
 +    /** Old turns fill the model's memory, so start over well before it is full. */
@@ -3193,10 +3239,10 @@ index 0000000..c018014
 +}
 diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeClock.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeClock.kt
 new file mode 100644
-index 0000000..8dbe154
+index 0000000..fc634da
 --- /dev/null
 +++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeClock.kt
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,213 @@
 +package com.google.ai.edge.gallery.wake
 +
 +import android.app.AlarmManager
@@ -3370,19 +3416,22 @@ index 0000000..8dbe154
 +      )
 +      .mapNotNull { notification.extras.getCharSequence(it)?.toString() }
 +
-+  private fun pressStop(): Boolean {
++  private fun ringingAlarms(): List<StatusBarNotification> {
 +    val clocks = WakeClock.packages(this)
 +    val ringing =
 +      try {
 +        activeNotifications.orEmpty().filter { it.packageName in clocks && looksLikeAlarm(it) }
 +      } catch (e: RuntimeException) {
 +        Log.w(TAG, "Could not read the clock's notification", e)
-+        return false
++        return emptyList()
 +      }
-+    var pressed = false
 +    // The one that opens a full screen is the one ringing, not a notice about a later alarm.
-+    val candidates = ringing.filter { it.notification.fullScreenIntent != null }.ifEmpty { ringing }
-+    for (sbn in candidates) {
++    return ringing.filter { it.notification.fullScreenIntent != null }.ifEmpty { ringing }
++  }
++
++  private fun pressStop(): Boolean {
++    var pressed = false
++    for (sbn in ringingAlarms()) {
 +      val actions = sbn.notification.actions.orEmpty()
 +      val index = WakeText.findStopButton(actions.map { it.title?.toString().orEmpty() })
 +      if (index < 0) continue
@@ -3401,14 +3450,72 @@ index 0000000..8dbe154
 +
 +    /** Presses the clock's stop button. True means it was pressed, not that the sound ended. */
 +    fun stopClock(): Boolean = current?.pressStop() ?: false
++
++    /** Whether the clock app itself shows a ringing alarm, and not just any app making noise. */
++    fun seesRinging(): Boolean =
++      current?.ringingAlarms().orEmpty().any { it.notification.fullScreenIntent != null }
 +  }
++}
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeNotices.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeNotices.kt
+new file mode 100644
+index 0000000..3397d62
+--- /dev/null
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeNotices.kt
+@@ -0,0 +1,48 @@
++package com.google.ai.edge.gallery.wake
++
++import android.app.Notification
++import android.app.NotificationChannel
++import android.app.NotificationManager
++import android.app.PendingIntent
++import android.content.Context
++import android.content.Intent
++import androidx.core.app.NotificationCompat
++
++internal const val WAKE_CHANNEL = "wake_alarm"
++private const val MISSED_ID = 7302
++
++internal fun createWakeChannel(context: Context) {
++  context
++    .getSystemService(NotificationManager::class.java)
++    .createNotificationChannel(
++      NotificationChannel(WAKE_CHANNEL, "Wake-up alarm", NotificationManager.IMPORTANCE_HIGH)
++        .apply {
++          setSound(null, null)
++          lockscreenVisibility = Notification.VISIBILITY_PUBLIC
++        }
++    )
++}
++
++/** Tells the user about an alarm that nobody answered. */
++internal fun notifyMissedAlarm(context: Context, reason: String) {
++  createWakeChannel(context)
++  val open =
++    PendingIntent.getActivity(
++      context,
++      5,
++      Intent(context, WakeActivity::class.java),
++      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
++    )
++  context
++    .getSystemService(NotificationManager::class.java)
++    .notify(
++      MISSED_ID,
++      NotificationCompat.Builder(context, WAKE_CHANNEL)
++        .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
++        .setContentTitle("You missed your alarm")
++        .setContentText(reason)
++        .setContentIntent(open)
++        .setAutoCancel(true)
++        .build(),
++    )
 +}
 diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakePhrases.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakePhrases.kt
 new file mode 100644
-index 0000000..9746970
+index 0000000..226515b
 --- /dev/null
 +++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakePhrases.kt
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,86 @@
 +package com.google.ai.edge.gallery.wake
 +
 +import java.util.Locale
@@ -3440,15 +3547,28 @@ index 0000000..9746970
 +  private val NEGATIONS = setOf("not", "never", "isn't", "ain't", "don't", "can't", "wasn't")
 +  private val MINUTE_WORDS = setOf("min", "mins", "minute", "minutes")
 +
++  /**
++   * Decides from everything the recognizer may have heard, likeliest first. A snooze counts from
++   * any guess, because the alarm comes back. "I'm awake" ends it, so that needs the best guess, and
++   * no guess may hold a "not": "I'm not awake" is easily heard as "I'm now awake".
++   */
++  fun choose(guesses: List<String>): WakeCommand? {
++    guesses.firstNotNullOfOrNull { parse(it) as? WakeCommand.Snooze }?.let { return it }
++    if (guesses.any { guess -> split(guess).any { it in NEGATIONS } }) return null
++    return guesses.firstOrNull { it.isNotBlank() }?.let { parse(it) }
++  }
++
++  private fun split(heard: String): List<String> =
++    heard
++      .lowercase(Locale.US)
++      .replace('\u2019', '\'')
++      .replace(Regex("(\\d)([a-z])"), "$1 $2")
++      .replace(Regex("[^a-z0-9' ]"), " ")
++      .split(' ')
++      .filter { it.isNotEmpty() }
++
 +  fun parse(heard: String): WakeCommand? {
-+    val words =
-+      heard
-+        .lowercase(Locale.US)
-+        .replace('\u2019', '\'')
-+        .replace(Regex("(\\d)([a-z])"), "$1 $2")
-+        .replace(Regex("[^a-z0-9' ]"), " ")
-+        .split(' ')
-+        .filter { it.isNotEmpty() }
++    val words = split(heard)
 +    if (words.isEmpty()) return null
 +
 +    // Snooze is checked first: if both could match, ringing again later is the safe mistake.
@@ -3465,7 +3585,7 @@ index 0000000..9746970
 +    if (words.any { it in NEGATIONS }) return null
 +    val text = words.joinToString(" ")
 +    val saysAwake =
-+      Regex("\\b(i'm|im|i am)( \\w+)? (awake|up)\\b").containsMatchIn(text) ||
++      Regex("\\b(i'm|im|i am)( (already|now|finally|wide|fully|really|totally))? (awake|up)\\b").containsMatchIn(text) ||
 +        text in setOf("awake", "stop", "stop it", "okay stop", "ok stop", "stop the alarm")
 +    return if (saysAwake) WakeCommand.Awake else null
 +  }
@@ -3484,15 +3604,14 @@ index 0000000..9746970
 +}
 diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeService.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeService.kt
 new file mode 100644
-index 0000000..a574e55
+index 0000000..35424f8
 --- /dev/null
 +++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeService.kt
-@@ -0,0 +1,752 @@
+@@ -0,0 +1,829 @@
 +package com.google.ai.edge.gallery.wake
 +
 +import android.Manifest
 +import android.app.Notification
-+import android.app.NotificationChannel
 +import android.app.NotificationManager
 +import android.app.PendingIntent
 +import android.app.Service
@@ -3505,6 +3624,7 @@ index 0000000..a574e55
 +import android.media.RingtoneManager
 +import android.media.ToneGenerator
 +import android.provider.Settings
++import android.os.Build
 +import android.os.Bundle
 +import android.os.IBinder
 +import android.os.PowerManager
@@ -3559,6 +3679,9 @@ index 0000000..a574e55
 +  private var started = false
 +  private var ending = false
 +  private var startAgain = false
++  private var lastStartId = 0
++  private var callWaitLeft = 0L
++  private var skipOnDevice = false
 +  private var loop: Job? = null
 +  private var tts: TextToSpeech? = null
 +  private var recognizer: SpeechRecognizer? = null
@@ -3573,38 +3696,87 @@ index 0000000..a574e55
 +  override fun onBind(intent: Intent?): IBinder? = null
 +
 +  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
++    lastStartId = startId
 +    when (intent?.action) {
 +      ACTION_AWAKE -> {
-+        if (started) awake() else stopSelf()
++        if (started) awake() else answerWithoutWakeUp { WakeAlarms.finish(this) }
 +        return START_NOT_STICKY
 +      }
 +      ACTION_SNOOZE -> {
-+        if (started) snooze(WakePhrases.DEFAULT_SNOOZE_MINUTES) else stopSelf()
++        if (started) snooze(WakePhrases.DEFAULT_SNOOZE_MINUTES)
++        else {
++          answerWithoutWakeUp {
++            WakeAlarms.snooze(this, WakePhrases.DEFAULT_SNOOZE_MINUTES, unanswered = 0)
++          }
++        }
 +        return START_NOT_STICKY
 +      }
++      // Android restarted this after a crash. If the user had already answered, leave it.
++      null ->
++        if (intent == null && !started && !WakeAlarms.wasCutShort(this)) {
++          stopSelf(startId)
++          return START_NOT_STICKY
++        }
 +    }
-+    ServiceCompat.startForeground(
-+      this,
-+      NOTIFICATION_ID,
-+      buildNotification(),
-+      ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-+    )
++    try {
++      ServiceCompat.startForeground(
++        this,
++        NOTIFICATION_ID,
++        buildNotification(),
++        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
++      )
++    } catch (e: IllegalStateException) {
++      // Not allowed right now. An alarm is allowed to start it, so come back through one.
++      Log.e(TAG, "Could not start in the foreground", e)
++      WakeAlarms.armWatchdog(this)
++      stopSelf(startId)
++      return START_NOT_STICKY
++    }
 +    if (ending) {
 +      // Another alarm came due during the goodbye. Take it on once that is done.
 +      startAgain = true
 +    } else if (!started) {
-+      started = true
-+      isActive = true
-+      outcome.value = null
-+      state.value = WakeState()
-+      acquireWakeLock()
 +      // Only a wake-up that died halfway says anything about whether Gemma is safe to load.
 +      if (!WakeAlarms.wasCutShort(this)) WakeModel.setInUse(this, false)
-+      WakeAlarms.armWatchdog(this)
-+      val clockRang = intent?.action == ACTION_CLOCK_RANG
-+      loop = scope.launch { run(clockRang) }
++      begin(clockRang = intent?.action == ACTION_CLOCK_RANG)
 +    }
 +    return START_STICKY
++  }
++
++  private fun begin(clockRang: Boolean) {
++    started = true
++    ending = false
++    startAgain = false
++    isActive = true
++    callWaitLeft = LONGEST_CALL_MS
++    outcome.value = null
++    state.value = WakeState()
++    keepAlive()
++    loop = scope.launch { run(clockRang) }
++  }
++
++  /** A button on a notification that outlived the wake-up it belonged to. */
++  private fun answerWithoutWakeUp(save: () -> Unit) {
++    try {
++      save()
++      WakeAlarms.disarmWatchdog(this)
++    } catch (e: Exception) {
++      Log.e(TAG, "Could not save the answer", e)
++    }
++    getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
++    stopSelf(lastStartId)
++  }
++
++  /** Holds the phone awake and keeps a trigger ahead, in case this app dies. */
++  private fun keepAlive() {
++    WakeAlarms.armWatchdog(this)
++    val lock =
++      wakeLock
++        ?: getSystemService(PowerManager::class.java)
++          .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mobileai:wake")
++          .apply { setReferenceCounted(false) }
++          .also { wakeLock = it }
++    lock.acquire(WAKE_LOCK_MS)
 +  }
 +
 +  private suspend fun run(clockRang: Boolean) {
@@ -3613,6 +3785,11 @@ index 0000000..a574e55
 +      show(note = "Gemma is waking up")
 +      val clockIsRinging = clockRang || waitForClock()
 +      startBrain()
++      if (!clockIsRinging) {
++        // Nothing else is making noise, so this app has to while Gemma loads.
++        raiseAlarmVolume()
++        startRinging()
++      }
 +      voiceWorks = withTimeoutOrNull(TTS_START_TIMEOUT_MS) { startVoice() } ?: false
 +      if (!voiceWorks) Log.w(TAG, "No voice available")
 +
@@ -3620,9 +3797,6 @@ index 0000000..a574e55
 +      if (clockIsRinging) {
 +        line = takeOverFromClock()
 +      } else {
-+        // Nothing else is making noise, so this app has to while Gemma loads.
-+        raiseAlarmVolume()
-+        startRinging()
 +        if (brain?.awaitReady(LOAD_TIMEOUT_MS) == true) line = ask(WakeText.opening(time(), false))
 +        stopRinging()
 +      }
@@ -3632,8 +3806,16 @@ index 0000000..a574e55
 +      throw e
 +    } catch (e: Exception) {
 +      Log.e(TAG, "Wake-up loop failed, ringing until stopped", e)
-+      state.value = WakeState(line = "Time to wake up.")
-+      startRinging()
++      stopRinging()
++      try {
++        raiseAlarmVolume()
++        talk(null)
++      } catch (again: Exception) {
++        if (again is CancellationException) throw again
++        Log.e(TAG, "Failed twice", again)
++        state.value = WakeState(line = "Time to wake up.")
++        startRinging()
++      }
 +    }
 +  }
 +
@@ -3643,7 +3825,7 @@ index 0000000..a574e55
 +    var next = opening
 +    var round = 0
 +    while (SystemClock.elapsedRealtime() - startedAt < GIVE_UP_AFTER_MS) {
-+      WakeAlarms.armWatchdog(this)
++      keepAlive()
 +      waitForCallToEnd()
 +      // A second alarm in the clock app would talk over Gemma.
 +      if (WakeClock.isAlarmSounding(this)) silenceClock()
@@ -3655,7 +3837,7 @@ index 0000000..a574e55
 +      if (!spoke) ring(RING_WITHOUT_VOICE_MS)
 +
 +      val heard = listen()
-+      when (val command = heard.firstNotNullOfOrNull { WakePhrases.parse(it) }) {
++      when (val command = WakePhrases.choose(heard)) {
 +        is WakeCommand.Awake -> return awake()
 +        is WakeCommand.Snooze -> return snooze(command.minutes)
 +        null -> {}
@@ -3681,7 +3863,7 @@ index 0000000..a574e55
 +    // Nobody answered for 20 minutes. Try again later, but not forever.
 +    val missed = (WakeAlarms.load(this)?.unanswered ?: 0) + 1
 +    if (missed >= MAX_UNANSWERED) {
-+      notifyMissed()
++      notifyMissedAlarm(this, "Gemma tried $MAX_UNANSWERED times and stopped at ${time()}.")
 +      finishAlarm(null)
 +    } else {
 +      snooze(WakePhrases.DEFAULT_SNOOZE_MINUTES, unanswered = missed)
@@ -3692,6 +3874,8 @@ index 0000000..a574e55
 +
 +  private fun startBrain() {
 +    if (brain?.ready == true) return
++    brain?.close()
++    brain = null
 +    if (WakeModel.isInUse(this)) {
 +      Log.w(TAG, "The last try with Gemma took the app down, so using plain lines")
 +      return
@@ -3747,14 +3931,19 @@ index 0000000..a574e55
 +  private suspend fun takeOverFromClock(): String? {
 +    val ready = brain?.awaitReady(LOAD_TIMEOUT_MS) == true
 +    var line = if (ready) ask(WakeText.opening(time(), false)) else null
++    // Do not swap a ringing alarm for silence because of a call.
++    waitForCallToEnd()
 +    // Without a voice or a line there is nothing better to offer, so leave the clock ringing.
 +    if (line != null && voiceWorks && silenceClock()) return line
 +
 +    show(note = "Turn off your clock's alarm so Gemma can talk.")
++    // It may be another app's sound that never ends, so this must not wait forever.
++    raiseAlarmVolume()
++    val until = SystemClock.elapsedRealtime() + LONGEST_CLOCK_MS
 +    var wasRinging = false
 +    var quietChecks = 0
-+    while (quietChecks < 3) {
-+      WakeAlarms.armWatchdog(this)
++    while (quietChecks < 3 && SystemClock.elapsedRealtime() < until) {
++      keepAlive()
 +      if (WakeClock.isAlarmSounding(this)) {
 +        wasRinging = true
 +        quietChecks = 0
@@ -3774,7 +3963,14 @@ index 0000000..a574e55
 +  private suspend fun silenceClock(): Boolean {
 +    WakeClockListener.stopClock()
 +    if (waitForQuiet()) return true
-+    if (screenVisible.value && WakeClock.askClockToStop(this)) return waitForQuiet()
++    // This asks for "the next alarm", so only when it is certain that one is ringing.
++    if (
++      screenVisible.value &&
++        WakeClockListener.seesRinging() &&
++        WakeClock.askClockToStop(this)
++    ) {
++      return waitForQuiet()
++    }
 +    return false
 +  }
 +
@@ -3789,16 +3985,18 @@ index 0000000..a574e55
 +  /** Do not shout into a phone call. The clock app has its own way of handling one. */
 +  private suspend fun waitForCallToEnd() {
 +    val audio = getSystemService(AudioManager::class.java)
-+    // Some apps leave the phone in call mode by mistake, so don't trust it forever.
-+    val until = SystemClock.elapsedRealtime() + LONGEST_CALL_MS
++    // Some apps leave the phone in call mode by mistake, and people fall asleep on calls. So this
++    // waits a short time once per wake-up, and shakes the phone meanwhile.
 +    while (
-+      SystemClock.elapsedRealtime() < until &&
++      callWaitLeft > 0 &&
 +        (audio.mode == AudioManager.MODE_IN_CALL ||
 +          audio.mode == AudioManager.MODE_IN_COMMUNICATION)
 +    ) {
 +      show(note = "Waiting for your call to end")
-+      WakeAlarms.armWatchdog(this)
++      keepAlive()
++      vibrate(repeat = false)
 +      delay(5_000)
++      callWaitLeft -= 5_000
 +    }
 +  }
 +
@@ -3898,7 +4096,8 @@ index 0000000..a574e55
 +    val began = SystemClock.elapsedRealtime()
 +    val heard =
 +      try {
-+        withTimeoutOrNull(LISTEN_TIMEOUT_MS) { recognize() }.orEmpty()
++        partial = null
++        withTimeoutOrNull(LISTEN_TIMEOUT_MS) { recognize() } ?: listOfNotNull(partial)
 +      } catch (e: RuntimeException) {
 +        if (e is CancellationException) throw e
 +        Log.e(TAG, "Speech recognition is not usable", e)
@@ -3913,13 +4112,16 @@ index 0000000..a574e55
 +    return heard
 +  }
 +
++  /** What the recognizer has so far, in case time runs out in the middle of an answer. */
++  private var partial: String? = null
++
 +  private suspend fun recognize(): List<String> = suspendCancellableCoroutine { continuation ->
 +    fun end(results: List<String>) {
 +      if (continuation.isActive) continuation.resume(results)
 +    }
 +    val speech =
 +      recognizer
-+        ?: (if (SpeechRecognizer.isOnDeviceRecognitionAvailable(this))
++        ?: (if (!skipOnDevice && SpeechRecognizer.isOnDeviceRecognitionAvailable(this))
 +            SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
 +          else SpeechRecognizer.createSpeechRecognizer(this))
 +          .also { recognizer = it }
@@ -3930,7 +4132,16 @@ index 0000000..a574e55
 +
 +        override fun onError(error: Int) {
 +          Log.d(TAG, "Speech recognition ended with code $error")
-+          end(emptyList())
++          if (
++            error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
++              error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
++          ) {
++            // The phone's offline English is missing. Use the normal recognizer from now on.
++            skipOnDevice = true
++            recognizer = null
++            scope.launch { speech.destroy() }
++          }
++          end(listOfNotNull(partial))
 +        }
 +
 +        override fun onReadyForSpeech(params: Bundle?) {}
@@ -3943,7 +4154,12 @@ index 0000000..a574e55
 +
 +        override fun onEndOfSpeech() {}
 +
-+        override fun onPartialResults(partialResults: Bundle?) {}
++        override fun onPartialResults(partialResults: Bundle?) {
++          partialResults
++            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
++            ?.firstOrNull { it.isNotBlank() }
++            ?.let { partial = it }
++        }
 +
 +        override fun onEvent(eventType: Int, params: Bundle?) {}
 +      }
@@ -3957,6 +4173,7 @@ index 0000000..a574e55
 +        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
 +        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
 +        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
++        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
 +      }
 +    )
 +  }
@@ -3974,11 +4191,7 @@ index 0000000..a574e55
 +
 +  private fun startRinging() {
 +    stopRinging()
-+    vibrator()
-+      .vibrate(
-+        VibrationEffect.createWaveform(longArrayOf(0, 600, 400), 0),
-+        VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM),
-+      )
++    vibrate(repeat = true)
 +    val sounds =
 +      listOf(RingtoneManager.TYPE_ALARM, RingtoneManager.TYPE_RINGTONE).mapNotNull {
 +        RingtoneManager.getDefaultUri(it)
@@ -4006,6 +4219,20 @@ index 0000000..a574e55
 +        }
 +    } catch (e: RuntimeException) {
 +      Log.e(TAG, "Could not play the backup tone", e)
++    }
++  }
++
++  private fun vibrate(repeat: Boolean) {
++    val effect = VibrationEffect.createWaveform(longArrayOf(0, 600, 400), if (repeat) 0 else -1)
++    try {
++      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
++        vibrator()
++          .vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
++      } else {
++        vibrator().vibrate(effect)
++      }
++    } catch (e: RuntimeException) {
++      Log.w(TAG, "Could not vibrate", e)
 +    }
 +  }
 +
@@ -4067,15 +4294,12 @@ index 0000000..a574e55
 +        Log.w(TAG, "No goodbye", e)
 +      }
 +      if (startAgain) {
-+        startAgain = false
-+        ending = false
-+        outcome.value = null
-+        state.value = WakeState()
-+        WakeAlarms.armWatchdog(this@WakeService)
-+        loop = scope.launch { run(clockRang = false) }
++        begin(clockRang = false)
 +      } else {
-+        stopForeground(STOP_FOREGROUND_REMOVE)
-+        stopSelf()
++        // If a new start is already on its way, stay alive and let it begin a fresh wake-up.
++        started = false
++        ending = false
++        if (stopSelfResult(lastStartId)) stopForeground(STOP_FOREGROUND_REMOVE)
 +      }
 +    }
 +  }
@@ -4088,7 +4312,10 @@ index 0000000..a574e55
 +    brain?.close()
 +    tts?.shutdown()
 +    recognizer?.destroy()
-+    savedVolume?.let { setAlarmVolume(it) }
++    savedVolume?.let {
++      setAlarmVolume(it)
++      soundPrefs().edit().clear().apply()
++    }
 +    wakeLock?.takeIf { it.isHeld }?.release()
 +    super.onDestroy()
 +  }
@@ -4097,14 +4324,19 @@ index 0000000..a574e55
 +
 +  private fun raiseAlarmVolume() {
 +    if (savedVolume != null) return
++    // Left behind if the app died during the last wake-up.
++    soundPrefs().getInt("volume", -1).takeIf { it >= 0 }?.let { savedVolume = it }
 +    val audio = getSystemService(AudioManager::class.java)
 +    val current = audio.getStreamVolume(AudioManager.STREAM_ALARM)
 +    val wanted = (audio.getStreamMaxVolume(AudioManager.STREAM_ALARM) * 0.8f).toInt()
 +    if (current < wanted) {
-+      savedVolume = current
++      if (savedVolume == null) savedVolume = current
++      soundPrefs().edit().putInt("volume", savedVolume ?: current).apply()
 +      setAlarmVolume(wanted)
 +    }
 +  }
++
++  private fun soundPrefs() = getSharedPreferences("wake_sound", MODE_PRIVATE)
 +
 +  private fun setAlarmVolume(level: Int) {
 +    try {
@@ -4115,45 +4347,10 @@ index 0000000..a574e55
 +    }
 +  }
 +
-+  private fun acquireWakeLock() {
-+    wakeLock =
-+      getSystemService(PowerManager::class.java)
-+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mobileai:wake")
-+        .apply { acquire(2 * GIVE_UP_AFTER_MS) }
-+  }
-+
-+  private fun notifyMissed() {
-+    val open =
-+      PendingIntent.getActivity(
-+        this,
-+        5,
-+        Intent(this, WakeActivity::class.java),
-+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-+      )
-+    getSystemService(NotificationManager::class.java)
-+      .notify(
-+        MISSED_ID,
-+        NotificationCompat.Builder(this, CHANNEL_ID)
-+          .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-+          .setContentTitle("You missed your alarm")
-+          .setContentText("Gemma tried $MAX_UNANSWERED times and stopped at ${time()}.")
-+          .setContentIntent(open)
-+          .setAutoCancel(true)
-+          .build(),
-+      )
-+  }
-+
 +  private fun vibrator() = getSystemService(VibratorManager::class.java).defaultVibrator
 +
 +  private fun buildNotification(): Notification {
-+    getSystemService(NotificationManager::class.java)
-+      .createNotificationChannel(
-+        NotificationChannel(CHANNEL_ID, "Wake-up alarm", NotificationManager.IMPORTANCE_HIGH)
-+          .apply {
-+            setSound(null, null)
-+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-+          }
-+      )
++    createWakeChannel(this)
 +    val screen =
 +      PendingIntent.getActivity(
 +        this,
@@ -4168,7 +4365,7 @@ index 0000000..a574e55
 +        Intent(this, WakeService::class.java).setAction(name),
 +        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
 +      )
-+    return NotificationCompat.Builder(this, CHANNEL_ID)
++    return NotificationCompat.Builder(this, WAKE_CHANNEL)
 +      .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
 +      .setContentTitle("Time to wake up")
 +      .setContentText("Tap to open, then answer out loud")
@@ -4201,17 +4398,17 @@ index 0000000..a574e55
 +    var isActive = false
 +      private set
 +
-+    private const val CHANNEL_ID = "wake_alarm"
 +    private const val NOTIFICATION_ID = 7301
-+    private const val MISSED_ID = 7302
-+    private const val LONGEST_CALL_MS = 10 * 60_000L
++    private const val LONGEST_CALL_MS = 2 * 60_000L
++    private const val LONGEST_CLOCK_MS = 3 * 60_000L
++    private const val WAKE_LOCK_MS = 10 * 60_000L
 +    private const val LOAD_TIMEOUT_MS = 60_000L
 +    private const val FAREWELL_TIMEOUT_MS = 8_000L
 +    private const val RING_FROM_ROUND = 2
 +    private const val MAX_UNANSWERED = 3
-+    private const val TTS_START_TIMEOUT_MS = 5_000L
++    private const val TTS_START_TIMEOUT_MS = 20_000L
 +    private const val SPEAK_TIMEOUT_MS = 25_000L
-+    private const val LISTEN_TIMEOUT_MS = 8_000L
++    private const val LISTEN_TIMEOUT_MS = 9_000L
 +    private const val QUIET_GAP_MS = 4_000L
 +    private const val RING_BETWEEN_LINES_MS = 8_000L
 +    private const val RING_WITHOUT_VOICE_MS = 20_000L
@@ -4627,10 +4824,10 @@ index 8db5638..6e64c4d 100644
    <style name="Theme.Gallery.OssLicenses" parent="Theme.AppCompat.Light.DarkActionBar">
 diff --git a/Android/src/app/src/test/java/com/google/ai/edge/gallery/wake/WakeTest.kt b/Android/src/app/src/test/java/com/google/ai/edge/gallery/wake/WakeTest.kt
 new file mode 100644
-index 0000000..2cdc6f6
+index 0000000..97c49ab
 --- /dev/null
 +++ b/Android/src/app/src/test/java/com/google/ai/edge/gallery/wake/WakeTest.kt
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,119 @@
 +package com.google.ai.edge.gallery.wake
 +
 +import java.time.ZoneId
@@ -4671,6 +4868,19 @@ index 0000000..2cdc6f6
 +    for (said in listOf("", "I'm not awake", "I am not up", "what", "wake up", "don't stop", "one", "leave me alone")) {
 +      assertNull(said, WakePhrases.parse(said))
 +    }
++  }
++
++  @Test
++  fun mishearingDoesNotEndTheAlarm() {
++    for (said in listOf("I'm barely awake", "I'm half awake", "I'm fed up", "I'm giving up")) {
++      assertNull(said, WakePhrases.parse(said))
++    }
++    assertNull(WakePhrases.choose(listOf("I'm not awake", "I'm now awake")))
++    assertNull(WakePhrases.choose(listOf("I'm now awake", "I'm not awake")))
++    assertNull(WakePhrases.choose(listOf("mm hmm", "I'm awake")))
++    assertNull(WakePhrases.choose(emptyList()))
++    assertEquals(WakeCommand.Awake, WakePhrases.choose(listOf("I'm awake", "I'm a wake")))
++    assertEquals(WakeCommand.Snooze(10), WakePhrases.choose(listOf("tent more", "ten more minutes")))
 +  }
 +
 +  @Test
