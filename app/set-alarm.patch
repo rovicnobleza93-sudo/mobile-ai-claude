@@ -1,8 +1,8 @@
 diff --git a/Android/src/app/build.gradle.kts b/Android/src/app/build.gradle.kts
-index 5b366e2..6617e76 100644
+index 5b366e2..1beea64 100644
 --- a/Android/src/app/build.gradle.kts
 +++ b/Android/src/app/build.gradle.kts
-@@ -33,11 +33,11 @@ android {
+@@ -33,10 +33,11 @@ android {
    compileSdk { this.version = release(37) { minorApiLevel = 1 } }
  
    defaultConfig {
@@ -11,12 +11,11 @@ index 5b366e2..6617e76 100644
      minSdk = 31
      targetSdk = 37
 -    versionCode = 60
--    versionName = "1.0.25"
 +    versionCode = (System.getenv("MOBILE_AI_VERSION_CODE") ?: "1").toInt()
-+    versionName = "1.0.25-mobileai"
++    // Keep the official version name: the app uses it to find its online model list.
+     versionName = "1.0.25"
  
      // Needed for HuggingFace auth workflows.
-     // Use the scheme of the "Redirect URLs" in HuggingFace app.
 diff --git a/Android/src/app/src/main/AndroidManifest.xml b/Android/src/app/src/main/AndroidManifest.xml
 index d97fd72..43681a7 100644
 --- a/Android/src/app/src/main/AndroidManifest.xml
@@ -61,6 +60,35 @@ index 0000000..b9d84df
 +   - `label`: a short name for the alarm, such as "Wake up". String. Optional.
 +4. If the tool returns an error, tell the user the alarm was not set and why.
 +5. If it succeeds, reply in one line with the time the tool returned, and ask the user to check it in the clock app.
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/DownloadRepository.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/DownloadRepository.kt
+index 83525de..635792b 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/DownloadRepository.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/DownloadRepository.kt
+@@ -857,14 +857,22 @@ class DefaultDownloadRepository(
+         // Download from global model manager. Open the global model manager screen.
+         taskId == DOWNLOAD_FROM_GLOBAL_MODEL_MANAGER_TASK_ID ->
+           Intent(Intent.ACTION_VIEW, "com.google.ai.edge.gallery://global_model_manager".toUri())
+-            .apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
++            .apply {
++              // Open this app, not the official Edge Gallery, when both are installed.
++              setPackage(context.packageName)
++              flags = Intent.FLAG_ACTIVITY_NEW_TASK
++            }
+         // Otherwise, create the deep link as before.
+         else ->
+           Intent(
+               Intent.ACTION_VIEW,
+               "com.google.ai.edge.gallery://model/$taskId/${modelName}".toUri(),
+             )
+-            .apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
++            .apply {
++              // Open this app, not the official Edge Gallery, when both are installed.
++              setPackage(context.packageName)
++              flags = Intent.FLAG_ACTIVITY_NEW_TASK
++            }
+       }
+ 
+     // Create a PendingIntent
 diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/intents/IntentHandler.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/intents/IntentHandler.kt
 index 8202d66..c772913 100644
 --- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/intents/IntentHandler.kt
