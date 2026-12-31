@@ -969,7 +969,7 @@ index 0000000..9746970
 +}
 diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeService.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeService.kt
 new file mode 100644
-index 0000000..06057a9
+index 0000000..69f69d6
 --- /dev/null
 +++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/wake/WakeService.kt
 @@ -0,0 +1,493 @@
@@ -1101,7 +1101,7 @@ index 0000000..06057a9
 +      throw e
 +    } catch (e: Exception) {
 +      Log.e(TAG, "Wake-up loop failed, ringing until stopped", e)
-+      state.value = state.value.copy(listening = false)
++      state.value = (state.value ?: WakeState()).copy(listening = false)
 +      startRinging()
 +    }
 +  }
@@ -1181,7 +1181,7 @@ index 0000000..06057a9
 +      delay(QUIET_GAP_MS)
 +      return null
 +    }
-+    state.value = state.value.copy(listening = true)
++    state.value = (state.value ?: WakeState()).copy(listening = true)
 +    val began = SystemClock.elapsedRealtime()
 +    val heard =
 +      try {
@@ -1192,7 +1192,7 @@ index 0000000..06057a9
 +        emptyList()
 +      }
 +    recognizer?.cancel()
-+    state.value = state.value.copy(listening = false)
++    state.value = (state.value ?: WakeState()).copy(listening = false)
 +    val command = heard.firstNotNullOfOrNull { WakePhrases.parse(it) }
 +    // If recognition failed at once, still leave a gap between lines.
 +    if (command == null && SystemClock.elapsedRealtime() - began < QUIET_GAP_MS) {
