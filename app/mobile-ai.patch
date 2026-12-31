@@ -1,8 +1,8 @@
 diff --git a/Android/src/app/build.gradle.kts b/Android/src/app/build.gradle.kts
-index 5b366e2..1beea64 100644
+index 5b366e2..8f4570d 100644
 --- a/Android/src/app/build.gradle.kts
 +++ b/Android/src/app/build.gradle.kts
-@@ -33,10 +33,11 @@ android {
+@@ -33,11 +33,14 @@ android {
    compileSdk { this.version = release(37) { minorApiLevel = 1 } }
  
    defaultConfig {
@@ -14,8 +14,11 @@ index 5b366e2..1beea64 100644
 +    versionCode = (System.getenv("MOBILE_AI_VERSION_CODE") ?: "1").toInt()
 +    // Keep the official version name: the app uses it to find its online model list.
      versionName = "1.0.25"
++    // Real phones that can run Gemma are all arm64. The other three copies only add size.
++    ndk { abiFilters += "arm64-v8a" }
  
      // Needed for HuggingFace auth workflows.
+     // Use the scheme of the "Redirect URLs" in HuggingFace app.
 diff --git a/Android/src/app/src/main/AndroidManifest.xml b/Android/src/app/src/main/AndroidManifest.xml
 index d97fd72..ec42846 100644
 --- a/Android/src/app/src/main/AndroidManifest.xml
@@ -178,6 +181,19 @@ index 9040dba..51fb4c2 100644
                    ),
                  modifier = Modifier.padding(top = 12.dp, bottom = 16.dp),
                  textAlign = TextAlign.Center,
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/Config.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/Config.kt
+index 38024b9..838b6b6 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/Config.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/Config.kt
+@@ -202,7 +202,7 @@ open class Config(
+       return buildList {
+         add(TextInputConfig(key = ConfigKeys.NAME))
+         add(LabelConfig(key = ConfigKeys.MODEL_TYPE))
+-        add(createMaxTokensSliderConfig(key = ConfigKeys.DEFAULT_MAX_TOKENS))
++        add(createMaxTokensSliderConfig(key = ConfigKeys.DEFAULT_MAX_TOKENS, defaultValue = 4000))
+         add(createTopKSliderConfig(key = ConfigKeys.DEFAULT_TOPK))
+         add(createTopPSliderConfig(key = ConfigKeys.DEFAULT_TOPP))
+         add(createTemperatureSliderConfig(key = ConfigKeys.DEFAULT_TEMPERATURE))
 diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/DownloadRepository.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/DownloadRepository.kt
 index 83525de..635792b 100644
 --- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/data/DownloadRepository.kt
@@ -1731,6 +1747,19 @@ index 0000000..0d84d1d
 +    }
 +  }
 +}
+diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/modelmanager/ModelImportDialog.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/modelmanager/ModelImportDialog.kt
+index 6580490..6f40ba7 100644
+--- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/modelmanager/ModelImportDialog.kt
++++ b/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/modelmanager/ModelImportDialog.kt
+@@ -103,7 +103,7 @@ private val SUPPORTED_ACCELERATORS: List<Accelerator> =
+     val accelerators = mutableListOf(Accelerator.CPU, Accelerator.NPU)
+     accelerators.toList()
+   } else {
+-    listOf(Accelerator.CPU, Accelerator.GPU, Accelerator.NPU)
++    listOf(Accelerator.GPU, Accelerator.CPU, Accelerator.NPU)
+   }
+ 
+ @Composable
 diff --git a/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/theme/Color.kt b/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/theme/Color.kt
 index abdfb7f..26f70dd 100644
 --- a/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/theme/Color.kt
