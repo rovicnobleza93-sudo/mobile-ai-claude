@@ -46,7 +46,7 @@ jobs:
         working-directory: gallery/Android/src
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon testReleaseUnitTest --tests "*.wake.*" assembleRelease
+          ./gradlew --no-daemon :app:testDebugUnitTest --tests "*.wake.*" :app:assembleRelease
       # The key is made after the third-party build, so build code never sees it.
       - name: Sign with our own key
         id: sign
